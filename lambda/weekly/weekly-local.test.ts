@@ -4,8 +4,8 @@ import path from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { EMPTY_WEEK_MESSAGE } from "../../shared/line/helper.ts";
 import { createLocalObsidianClient } from "../../shared/obsidian/local-obsidian.ts";
-import { weeklySettingsFromEnv } from "./weekly.ts";
-import { runWeeklyLocal } from "./weekly-local.ts";
+import { tokyoDate } from "../../shared/tokyo-date.ts";
+import { createdSinceDate, runWeeklyLocal, weeklySettingsFromEnv } from "./weekly-local.ts";
 
 const tempDirs: string[] = [];
 
@@ -22,6 +22,12 @@ afterEach(async () => {
       await rm(dir, { recursive: true, force: true });
     }
   }
+});
+
+test("createdSinceDate は実行日から7日前の東京日付を返す", () => {
+  const target = new Date("2026-11-01T00:00:00Z");
+  expect(tokyoDate(target)).toBe("2026-11-01");
+  expect(createdSinceDate(target)).toBe("2026-10-25");
 });
 
 test("runWeeklyLocal は対象ノートが 0 件のとき EMPTY_WEEK_MESSAGE を LINE 送信して終了する", async () => {

@@ -4,8 +4,13 @@ import path from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { EMPTY_REMINDER_MESSAGE } from "../../shared/line/helper.ts";
 import { createLocalObsidianClient } from "../../shared/obsidian/local-obsidian.ts";
-import { reminderSettingsFromEnv } from "./reminder.ts";
-import { runReminderLocal } from "./reminder-local.ts";
+import { tokyoDate } from "../../shared/tokyo-date.ts";
+import {
+  reminderSettingsFromEnv,
+  reminderTargetDate,
+  reminderTitleCandidates,
+  runReminderLocal,
+} from "./reminder-local.ts";
 
 const tempDirs: string[] = [];
 
@@ -22,6 +27,17 @@ afterEach(async () => {
       await rm(dir, { recursive: true, force: true });
     }
   }
+});
+
+test("reminderTargetDate は実行日から7日前の東京日付を返す", () => {
+  const sundayNov8 = new Date("2026-11-07T15:00:00Z");
+  expect(tokyoDate(sundayNov8)).toBe("2026-11-08");
+  expect(reminderTargetDate(sundayNov8)).toBe("2026-11-01");
+});
+
+test("reminderTitleCandidates はゼロ埋めと非ゼロ埋めのタイトル候補を返す", () => {
+  expect(reminderTitleCandidates("2026-11-01")).toEqual(["週次まとめ 2026-11-01", "週次まとめ 2026-11-1"]);
+  expect(reminderTitleCandidates("2026-09-07")).toEqual(["週次まとめ 2026-09-07", "週次まとめ 2026-9-7"]);
 });
 
 test("runReminderLocal は前週の週次まとめを検索しディープリンク付きで LINE 送信する", async () => {
