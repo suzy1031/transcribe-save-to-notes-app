@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { App, CfnOutput, Duration, RemovalPolicy, Stack, TimeZone } from "aws-cdk-lib";
+import { App, AssetHashType, CfnOutput, Duration, RemovalPolicy, Stack, TimeZone } from "aws-cdk-lib";
 import { DomainName, HttpApi, HttpMethod } from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
 import { Certificate } from "aws-cdk-lib/aws-certificatemanager";
@@ -59,6 +59,7 @@ class NotesPipelineStack extends Stack {
         handler: "index.fetch",
         layers: [bunLayer],
         code: Code.fromAsset(lambdaDir, {
+          assetHashType: AssetHashType.OUTPUT,
           exclude: ["**/*.test.ts"],
           bundling: {
             image: Runtime.PROVIDED_AL2023.bundlingImage,
