@@ -33,6 +33,7 @@ import {
   DEFAULT_KINDLE_BOOK_PREFIX,
   DEFAULT_KINDLE_DRIVE_PARENT,
   DEFAULT_KINDLE_PROCESSED_FOLDER,
+  DEFAULT_NOTES_INBOX_FOLDER,
   DEFAULT_OBSIDIAN_DAILY_FOLDER,
   DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER,
   DEFAULT_OBSIDIAN_KINDLE_FOLDER,
@@ -137,6 +138,17 @@ class NotesPipelineStack extends Stack {
     new CfnOutput(this, "CsvInboxBucketName", {
       value: csvInboxBucket.bucketName,
       description: "S3 bucket name for household CSV inbox and processed files",
+    });
+
+    const notesInboxBucket = new Bucket(this, "NotesInboxBucket", {
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      encryption: BucketEncryption.S3_MANAGED,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    new CfnOutput(this, "NotesInboxBucketName", {
+      value: notesInboxBucket.bucketName,
+      description: "S3 bucket name for handwritten notes inbox and processed images",
     });
 
     const claudeUsage = new Table(this, "ClaudeUsage", {
@@ -357,6 +369,23 @@ class NotesPipelineStack extends Stack {
     secret.grantRead(csvUpload);
     csvInboxBucket.grantPut(csvUpload);
 
+    const notesUpload = createBunFunction("NotesUpload", {
+      functionName: "notes-inbox-upload",
+      entry: path.join(lambdaDir, "inbox/notes-upload.ts"),
+      memorySize: 256,
+      timeout: Duration.seconds(30),
+      reservedConcurrentExecutions: 1,
+      environment: {
+        SECRET_ID: secret.secretArn,
+        BEDROCK_REGION: this.region,
+        NOTES_INBOX_BUCKET_NAME: notesInboxBucket.bucketName,
+        NOTES_INBOX_FOLDER_NAME: DEFAULT_NOTES_INBOX_FOLDER,
+      },
+    });
+
+    secret.grantRead(notesUpload);
+    notesInboxBucket.grantPut(notesUpload);
+
     const mcpRootDomain = process.env.MCP_DOMAIN_NAME || this.node.tryGetContext("mcpDomainName") || "";
     const mcpHostedZoneId = process.env.MCP_HOSTED_ZONE_ID || this.node.tryGetContext("mcpHostedZoneId") || "";
     const mcpCertificateArn = process.env.MCP_CERTIFICATE_ARN || this.node.tryGetContext("mcpCertificateArn") || "";
@@ -459,6 +488,14 @@ class NotesPipelineStack extends Stack {
         subdomainPrefix: "csv-upload",
         fn: csvUpload,
         description: "CSV inbox upload endpoint URL for iOS Shortcuts (requires Bearer token)",
+      });
+
+      mountMcpApi({
+        idPrefix: "NotesUpload",
+        apiName: "notes-inbox-upload-api",
+        subdomainPrefix: "notes-upload",
+        fn: notesUpload,
+        description: "Notes inbox image upload endpoint URL for iOS Shortcuts (requires Bearer token)",
       });
     }
 
