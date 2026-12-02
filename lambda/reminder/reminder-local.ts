@@ -2,14 +2,37 @@ import type { LineClient } from "../../interfaces/line.ts";
 import type { ObsidianClient, ObsidianListedNote } from "../../interfaces/obsidian.ts";
 import type { ReminderSettings } from "../../interfaces/reminder.ts";
 import type { Credentials } from "../../interfaces/shared.ts";
-import { ALL_NOTES_SINCE } from "../../shared/const.ts";
+import { ALL_NOTES_SINCE, DEFAULT_OBSIDIAN_SUMMARY_FOLDER, REMINDER_LOOKBACK_DAYS } from "../../shared/const.ts";
 import { runLogged } from "../../shared/job.ts";
 import { EMPTY_REMINDER_MESSAGE, fitLineText } from "../../shared/line/helper.ts";
 import { createLocalLineClient } from "../../shared/mcp-config.ts";
 import { obsidianAppNoteLink } from "../../shared/obsidian/helper.ts";
 import { createLocalObsidianClient } from "../../shared/obsidian/local-obsidian.ts";
+import { settingsFromEnv } from "../../shared/settings.ts";
+import { daysBeforeTokyoDate } from "../../shared/tokyo-date.ts";
 import { resolveLocalVaultPath } from "../weekly/weekly-local.ts";
-import { reminderSettingsFromEnv, reminderTargetDate, reminderTitleCandidates } from "./reminder.ts";
+
+export const REMINDER_TITLE_PREFIX = "週次まとめ ";
+
+export function reminderTargetDate(now: Date = new Date()): string {
+  return daysBeforeTokyoDate(now, REMINDER_LOOKBACK_DAYS);
+}
+
+export function reminderTitleCandidates(targetDate: string): [string, string] {
+  const [year, month, day] = targetDate.split("-").map(Number);
+  if (!year || !month || !day) {
+    throw new Error(`Invalid reminder targetDate: ${targetDate}`);
+  }
+  const padded = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return [`${REMINDER_TITLE_PREFIX}${padded}`, `${REMINDER_TITLE_PREFIX}${year}-${month}-${day}`];
+}
+
+export function reminderSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): ReminderSettings {
+  return {
+    ...settingsFromEnv(env),
+    summaryFolderName: env.OBSIDIAN_SUMMARY_FOLDER || DEFAULT_OBSIDIAN_SUMMARY_FOLDER,
+  };
+}
 
 export interface RunReminderLocalResult {
   found: boolean;

@@ -7,16 +7,36 @@ import type { WeeklySettings } from "../../interfaces/weekly.ts";
 import { formatWeeklyUsage, getWeeklyUsage } from "../../shared/claude/claude-usage.ts";
 import { fetchUsdJpyRate } from "../../shared/claude/fx-rate.ts";
 import { resolveLocalAnthropicAuth } from "../../shared/claude/local-credentials.ts";
-import { DEFAULT_CLAUDE_WEEKLY_MODEL_ID, DEFAULT_MCP_DOMAIN_NAME, MAX_SUMMARY_TOKENS } from "../../shared/const.ts";
+import {
+  DEFAULT_CLAUDE_WEEKLY_MODEL_ID,
+  DEFAULT_MCP_DOMAIN_NAME,
+  DEFAULT_OBSIDIAN_DAILY_FOLDER,
+  DEFAULT_OBSIDIAN_SUMMARY_FOLDER,
+  MAX_SUMMARY_TOKENS,
+  TOKYO_TIME_ZONE,
+  WEEKLY_LOOKBACK_DAYS,
+} from "../../shared/const.ts";
 import { runLogged } from "../../shared/job.ts";
 import { EMPTY_WEEK_MESSAGE, fitLineText } from "../../shared/line/helper.ts";
 import { callClaudeMessages, requireNonEmptyText } from "../../shared/llm.ts";
 import { callMcpTool, createLocalLineClient, loadMcpServerConfig } from "../../shared/mcp-config.ts";
 import { createLocalObsidianClient } from "../../shared/obsidian/local-obsidian.ts";
 import { sanitizeErrorMessage } from "../../shared/sanitize-error.ts";
+import { settingsFromEnv } from "../../shared/settings.ts";
 import { SUMMARY_SYSTEM_PROMPT, wrapSummaryNotes } from "../../shared/summarize/summary-prompt.ts";
-import { tokyoDate } from "../../shared/tokyo-date.ts";
-import { createdSinceDate, weeklySettingsFromEnv } from "./weekly.ts";
+import { daysBeforeTokyoDate, tokyoDate } from "../../shared/tokyo-date.ts";
+
+export function createdSinceDate(now: Date = new Date(), timeZone: string = TOKYO_TIME_ZONE): string {
+  return daysBeforeTokyoDate(now, WEEKLY_LOOKBACK_DAYS, timeZone);
+}
+
+export function weeklySettingsFromEnv(env: NodeJS.ProcessEnv = process.env): WeeklySettings {
+  return {
+    ...settingsFromEnv(env),
+    sourceFolderName: env.OBSIDIAN_DAILY_FOLDER || DEFAULT_OBSIDIAN_DAILY_FOLDER,
+    summaryFolderName: env.OBSIDIAN_SUMMARY_FOLDER || DEFAULT_OBSIDIAN_SUMMARY_FOLDER,
+  };
+}
 
 export interface RunWeeklyLocalResult {
   noteCount: number;
