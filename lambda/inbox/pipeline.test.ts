@@ -1,17 +1,12 @@
-import { expect, test } from "vitest";
-import type { DriveClient, DriveFile } from "../../interfaces/drive.ts";
-import { settingsFromEnv } from "../../shared/settings.ts";
-import { runInboxWithMcp } from "./index.ts";
+import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { expect, test, vi } from "vitest";
+import { IMAGE_MIME_JPEG, IMAGE_MIME_PNG } from "../../shared/const.ts";
+import { extractNotesS3Targets, notesInboxSettingsFromEnv, runInboxWithMcp } from "./index.ts";
 
-const image: DriveFile = {
-  id: "file-1",
-  name: "note.png",
-  mimeType: "image/png",
-};
-
-const baseSettings = settingsFromEnv({
+const baseSettings = notesInboxSettingsFromEnv({
   CLAUDE_MODEL_ID: "claude-sonnet-5-5",
   OBSIDIAN_DAILY_FOLDER: "00_daily_notes",
+  NOTES_INBOX_BUCKET_NAME: "notes-inbox-bucket",
 });
 
 const baseCredentials = {
@@ -21,38 +16,61 @@ const baseCredentials = {
   mcpAuthToken: "mcp-inbox-token",
 };
 
-function makeFakeDrive({
-  files = [image],
-  inboxOk = true,
-  processedOk = true,
-  bytes = Buffer.from("png-bytes"),
-}: {
-  files?: DriveFile[];
-  inboxOk?: boolean;
-  processedOk?: boolean;
-  bytes?: Buffer;
-} = {}): DriveClient {
+function makeFakeS3(bytesByKey: Record<string, { bytes: Uint8Array; contentType?: string }> = {}) {
+  const commands: unknown[] = [];
   return {
-    async findUniqueFolder(name: string) {
-      if (name === "00_notes_inbox") return inboxOk ? { ok: true, id: "inbox-1" } : { ok: false, count: 0 };
-      return processedOk ? { ok: true, id: "processed-1" } : { ok: false, count: 0 };
+    commands,
+    client: {
+      send: vi.fn(async (command: unknown) => {
+        commands.push(command);
+        if (command instanceof GetObjectCommand) {
+          const entry = bytesByKey[command.input.Key ?? ""] ?? {
+            bytes: Buffer.from("png-bytes"),
+            contentType: IMAGE_MIME_PNG,
+          };
+          return {
+            ContentType: entry.contentType,
+            Body: {
+              transformToByteArray: async () => entry.bytes,
+            },
+          };
+        }
+        return {};
+      }),
     },
-    async listImages() {
-      return files;
-    },
-    async download() {
-      return bytes;
-    },
-  } as unknown as DriveClient;
+  };
 }
 
-test("runInboxWithMcp は画像がないとき Claude API を呼ばず終了する", async () => {
+test("extractNotesS3Targets は notes_inbox/ 直下の画像（jpg/jpeg/png）のみを URL デコードして抽出する", () => {
+  const targets = extractNotesS3Targets(
+    {
+      Records: [
+        { s3: { bucket: { name: "notes-bucket" }, object: { key: "notes_inbox/%E3%83%A1%E3%83%A2+1.JPG" } } },
+        { s3: { bucket: { name: "notes-bucket" }, object: { key: "notes_processed/old.png" } } },
+        { s3: { bucket: { name: "notes-bucket" }, object: { key: "notes_inbox/readme.txt" } } },
+        { s3: { bucket: { name: "notes-bucket" }, object: { key: "notes_inbox/nested/sub.png" } } },
+      ],
+    },
+    "notes_inbox",
+  );
+  expect(targets).toEqual([
+    {
+      bucket: "notes-bucket",
+      key: "notes_inbox/メモ 1.JPG",
+      filename: "メモ 1.JPG",
+    },
+  ]);
+});
+
+test("runInboxWithMcp は対象レコードがないとき S3 も Claude API も呼ばず終了する", async () => {
+  const s3 = makeFakeS3();
   let called = 0;
   const summary = await runInboxWithMcp({
+    event: { Records: [] },
     context: { getRemainingTimeInMillis: () => 300_000 },
     settings: baseSettings,
     credentials: baseCredentials,
-    drive: makeFakeDrive({ files: [] }),
+    s3Client: s3.client,
     fetchImpl: async () => {
       called += 1;
       return new Response("{}");
@@ -60,27 +78,26 @@ test("runInboxWithMcp は画像がないとき Claude API を呼ばず終了す�
   });
 
   expect(summary).toEqual({ processed: 0, failed: 0, skipped: 0, deferred: 0 });
+  expect(s3.commands).toHaveLength(0);
   expect(called).toBe(0);
 });
 
-test("runInboxWithMcp はフォルダ解決失敗時に folderLookup failed を返す", async () => {
-  const summary = await runInboxWithMcp({
-    context: { getRemainingTimeInMillis: () => 300_000 },
-    settings: baseSettings,
-    credentials: baseCredentials,
-    drive: makeFakeDrive({ inboxOk: false }),
+test("runInboxWithMcp は obsidian / line の mcp_servers で文字起こし後に notes_processed/ へ移動する", async () => {
+  const s3 = makeFakeS3({
+    "notes_inbox/note 1.jpg": {
+      bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+      contentType: IMAGE_MIME_JPEG,
+    },
   });
-
-  expect(summary).toEqual({ processed: 0, failed: 0, skipped: 0, deferred: 0, folderLookup: "failed" });
-});
-
-test("runInboxWithMcp は obsidian / drive / line の mcp_servers を指定して画像を処理する", async () => {
   const requests: Array<{ headers: Headers; body: Record<string, unknown> }> = [];
   const summary = await runInboxWithMcp({
+    event: {
+      Records: [{ s3: { bucket: { name: "notes-inbox-bucket" }, object: { key: "notes_inbox/note+1.jpg" } } }],
+    },
     context: { getRemainingTimeInMillis: () => 300_000 },
     settings: baseSettings,
     credentials: baseCredentials,
-    drive: makeFakeDrive(),
+    s3Client: s3.client,
     fetchImpl: async (_url, options) => {
       requests.push({
         headers: new Headers(options?.headers),
@@ -110,27 +127,44 @@ test("runInboxWithMcp は obsidian / drive / line の mcp_servers を指定し�
     },
     {
       type: "url",
-      url: "https://drive.infra-practice.jp/",
-      name: "google-drive",
-      authorization_token: "mcp-inbox-token",
-    },
-    {
-      type: "url",
       url: "https://line.infra-practice.jp/",
       name: "line-notification",
       authorization_token: "mcp-inbox-token",
     },
   ]);
+
+  expect(s3.commands).toHaveLength(3);
+  expect(s3.commands[0]).toBeInstanceOf(GetObjectCommand);
+  expect(s3.commands[1]).toBeInstanceOf(CopyObjectCommand);
+  expect((s3.commands[1] as CopyObjectCommand).input).toEqual({
+    Bucket: "notes-inbox-bucket",
+    CopySource: "notes-inbox-bucket/notes_inbox/note%201.jpg",
+    Key: "notes_processed/note 1.jpg",
+  });
+  expect(s3.commands[2]).toBeInstanceOf(DeleteObjectCommand);
+  expect((s3.commands[2] as DeleteObjectCommand).input).toEqual({
+    Bucket: "notes-inbox-bucket",
+    Key: "notes_inbox/note 1.jpg",
+  });
 });
 
 test("runInboxWithMcp はサイズ上限超過の画像をスキップする", async () => {
+  const s3 = makeFakeS3({
+    "notes_inbox/note.png": {
+      bytes: Buffer.alloc(20),
+      contentType: IMAGE_MIME_PNG,
+    },
+  });
   let called = 0;
   const summary = await runInboxWithMcp({
+    event: {
+      Records: [{ s3: { bucket: { name: "notes-inbox-bucket" }, object: { key: "notes_inbox/note.png" } } }],
+    },
     context: { getRemainingTimeInMillis: () => 300_000 },
     settings: baseSettings,
     credentials: baseCredentials,
-    drive: makeFakeDrive({ files: [{ ...image, size: "100" }] }),
-    maxImageBytes: 50,
+    s3Client: s3.client,
+    maxImageBytes: 10,
     fetchImpl: async () => {
       called += 1;
       return new Response("{}");
@@ -139,27 +173,43 @@ test("runInboxWithMcp はサイズ上限超過の画像をスキップする", a
 
   expect(summary).toEqual({ processed: 0, failed: 0, skipped: 1, deferred: 0 });
   expect(called).toBe(0);
+  expect(s3.commands).toHaveLength(1);
 });
 
 test("runInboxWithMcp は残り時間不足のとき残件を deferred にして中断する", async () => {
+  const s3 = makeFakeS3();
   const summary = await runInboxWithMcp({
-    context: { getRemainingTimeInMillis: () => 59_000 },
+    event: {
+      Records: [
+        { s3: { bucket: { name: "notes-inbox-bucket" }, object: { key: "notes_inbox/a.png" } } },
+        { s3: { bucket: { name: "notes-inbox-bucket" }, object: { key: "notes_inbox/b.png" } } },
+      ],
+    },
+    context: { getRemainingTimeInMillis: () => 10_000 },
     settings: baseSettings,
     credentials: baseCredentials,
-    drive: makeFakeDrive({ files: [image, { ...image, id: "file-2", name: "note2.png" }] }),
+    s3Client: s3.client,
   });
 
   expect(summary).toEqual({ processed: 0, failed: 0, skipped: 0, deferred: 2 });
+  expect(s3.commands).toHaveLength(0);
 });
 
-test("runInboxWithMcp は Claude API 失敗時に failed をカウントする", async () => {
+test("runInboxWithMcp は Claude API 失敗時に failed をカウントし notes_inbox/ から削除しない", async () => {
+  const s3 = makeFakeS3();
   const summary = await runInboxWithMcp({
+    event: {
+      Records: [{ s3: { bucket: { name: "notes-inbox-bucket" }, object: { key: "notes_inbox/note.png" } } }],
+    },
     context: { getRemainingTimeInMillis: () => 300_000 },
     settings: baseSettings,
     credentials: baseCredentials,
-    drive: makeFakeDrive(),
+    s3Client: s3.client,
     fetchImpl: async () => new Response(JSON.stringify({ error: { message: "rate limited" } }), { status: 429 }),
+    recordUsage: async () => {},
   });
 
   expect(summary).toEqual({ processed: 0, failed: 1, skipped: 0, deferred: 0 });
+  expect(s3.commands).toHaveLength(1);
+  expect(s3.commands[0]).toBeInstanceOf(GetObjectCommand);
 });
