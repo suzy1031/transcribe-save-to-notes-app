@@ -1,4 +1,5 @@
-﻿import { expect, test } from "vitest";
+﻿import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { expect, test, vi } from "vitest";
 import {
   appendCashTotalRow,
   appendCumulativeRows,
@@ -10,7 +11,13 @@ import {
   parseMarkdownTable,
   rowsToMarkdownTable,
 } from "../../shared/csv/csv.ts";
-import { csvImportSettingsFromEnv, runCsvImportWithMcp } from "./csv-import.ts";
+import {
+  csvImportSettingsFromEnv,
+  decodeS3ObjectKey,
+  encodeS3CopySource,
+  extractCsvS3Targets,
+  runCsvImportWithMcp,
+} from "./csv-import.ts";
 
 test("parseCsv は引用符、カンマ、セル内改行、BOM、CRLFを読む", () => {
   const text = '\uFEFFname,note\r\n"a,b","line1\nline2"\r\nplain,"say ""hi"""\r\n';
@@ -329,17 +336,70 @@ test("isCsvFile はcsv拡張子かtext/csvを受け、Googleスプレッドシ�
   expect(isCsvFile({ name: "week.png", mimeType: "image/png" })).toBe(false);
 });
 
-test("runCsvImportWithMcp は drive / csv / obsidian / line の mcp_servers を指定して Claude API を呼ぶ", async () => {
+test("decodeS3ObjectKey と extractCsvS3Targets は URL エンコード済みキーを復元し csv_inbox/*.csv のみ抽出する", () => {
+  expect(decodeS3ObjectKey("csv_inbox/2026%E5%B9%B4+12%E6%9C%88.csv")).toBe("csv_inbox/2026年 12月.csv");
+  expect(encodeS3CopySource("my-bucket", "csv_inbox/2026年 12月.csv")).toBe(
+    "my-bucket/csv_inbox/2026%E5%B9%B4%2012%E6%9C%88.csv",
+  );
+
+  const targets = extractCsvS3Targets(
+    {
+      Records: [
+        { s3: { bucket: { name: "csv-bucket" }, object: { key: "csv_inbox/2026%E5%B9%B4+12%E6%9C%88.csv" } } },
+        { s3: { bucket: { name: "csv-bucket" }, object: { key: "csv_processed/done.csv" } } },
+        { s3: { bucket: { name: "csv-bucket" }, object: { key: "csv_inbox/readme.txt" } } },
+        { s3: { bucket: { name: "csv-bucket" }, object: { key: "csv_inbox/nested/sub.csv" } } },
+      ],
+    },
+    "csv_inbox",
+  );
+  expect(targets).toEqual([
+    {
+      bucket: "csv-bucket",
+      key: "csv_inbox/2026年 12月.csv",
+      filename: "2026年 12月.csv",
+    },
+  ]);
+});
+
+test("runCsvImportWithMcp は S3 から CSV を取得し csv / obsidian / line の MCP で処理後に csv_processed/ へ移動する", async () => {
+  const s3Commands: unknown[] = [];
+  const csvContent = "金額,内容,支払,区分,日付\n1000,ランチ,現金,,2026-12-02\n";
+  const mockS3 = {
+    send: vi.fn(async (command: unknown) => {
+      s3Commands.push(command);
+      if (command instanceof GetObjectCommand) {
+        return {
+          Body: {
+            transformToString: async () => csvContent,
+          },
+        };
+      }
+      return {};
+    }),
+  };
+
   const payloads: Array<{ headers: Headers; body: Record<string, unknown> }> = [];
   const res = await runCsvImportWithMcp({
-    settings: csvImportSettingsFromEnv({}),
+    event: {
+      Records: [
+        {
+          s3: {
+            bucket: { name: "csv-inbox-bucket" },
+            object: { key: "csv_inbox/2026%E5%B9%B4+12%E6%9C%88.csv" },
+          },
+        },
+      ],
+    },
+    settings: csvImportSettingsFromEnv({ CSV_INBOX_BUCKET_NAME: "csv-inbox-bucket" }),
     credentials: {
       anthropicApiKey: "sk-ant-test",
       lineChannelAccessToken: "",
       lineUserId: "",
       mcpAuthToken: "mcp-csv-token",
     },
-    now: new Date("2026-11-26T00:00:00Z"),
+    s3Client: mockS3,
+    now: new Date("2026-12-02T00:00:00Z"),
     fetchImpl: async (_url, options) => {
       payloads.push({
         headers: new Headers(options?.headers),
@@ -357,15 +417,20 @@ test("runCsvImportWithMcp は drive / csv / obsidian / line の mcp_servers を�
     recordUsage: async () => {},
   });
 
-  expect(res.responseText).toBe("CSV取り込み完了");
+  expect(res).toEqual({
+    processed: 1,
+    results: [
+      {
+        bucket: "csv-inbox-bucket",
+        sourceKey: "csv_inbox/2026年 12月.csv",
+        processedKey: "csv_processed/2026年 12月.csv",
+        responseText: "CSV取り込み完了",
+      },
+    ],
+  });
+
   expect(payloads[0].headers.get("anthropic-beta")).toBe("mcp-client-2025-11-20");
   expect(payloads[0].body.mcp_servers).toEqual([
-    {
-      type: "url",
-      url: "https://drive.infra-practice.jp/",
-      name: "google-drive",
-      authorization_token: "mcp-csv-token",
-    },
     {
       type: "url",
       url: "https://csv.infra-practice.jp/",
@@ -385,4 +450,79 @@ test("runCsvImportWithMcp は drive / csv / obsidian / line の mcp_servers を�
       authorization_token: "mcp-csv-token",
     },
   ]);
+
+  const messages = payloads[0].body.messages as Array<{ content: string }>;
+  expect(messages[0].content).toContain("2026年 12月.csv");
+  expect(messages[0].content).toContain(csvContent);
+
+  expect(s3Commands).toHaveLength(3);
+  expect(s3Commands[0]).toBeInstanceOf(GetObjectCommand);
+  expect((s3Commands[0] as GetObjectCommand).input).toEqual({
+    Bucket: "csv-inbox-bucket",
+    Key: "csv_inbox/2026年 12月.csv",
+  });
+  expect(s3Commands[1]).toBeInstanceOf(CopyObjectCommand);
+  expect((s3Commands[1] as CopyObjectCommand).input).toEqual({
+    Bucket: "csv-inbox-bucket",
+    CopySource: "csv-inbox-bucket/csv_inbox/2026%E5%B9%B4%2012%E6%9C%88.csv",
+    Key: "csv_processed/2026年 12月.csv",
+  });
+  expect(s3Commands[2]).toBeInstanceOf(DeleteObjectCommand);
+  expect((s3Commands[2] as DeleteObjectCommand).input).toEqual({
+    Bucket: "csv-inbox-bucket",
+    Key: "csv_inbox/2026年 12月.csv",
+  });
+});
+
+test("runCsvImportWithMcp は Claude API 失敗時に csv_inbox/ から削除しない", async () => {
+  const s3Commands: unknown[] = [];
+  const mockS3 = {
+    send: vi.fn(async (command: unknown) => {
+      s3Commands.push(command);
+      if (command instanceof GetObjectCommand) {
+        return {
+          Body: {
+            transformToString: async () => "金額,内容\n500,コーヒー\n",
+          },
+        };
+      }
+      return {};
+    }),
+  };
+
+  await expect(
+    runCsvImportWithMcp({
+      event: {
+        Records: [{ s3: { bucket: { name: "csv-inbox-bucket" }, object: { key: "csv_inbox/amounts.csv" } } }],
+      },
+      settings: csvImportSettingsFromEnv({ CSV_INBOX_BUCKET_NAME: "csv-inbox-bucket" }),
+      credentials: {
+        anthropicApiKey: "sk-ant-test",
+        lineChannelAccessToken: "",
+        lineUserId: "",
+        mcpAuthToken: "mcp-csv-token",
+      },
+      s3Client: mockS3,
+      fetchImpl: async () => new Response(JSON.stringify({ error: { message: "rate limited" } }), { status: 429 }),
+      recordUsage: async () => {},
+    }),
+  ).rejects.toThrow(/Claude MCP csv import failed/);
+
+  expect(s3Commands).toHaveLength(1);
+  expect(s3Commands[0]).toBeInstanceOf(GetObjectCommand);
+});
+
+test("runCsvImportWithMcp は対象レコードが 0 件のとき S3 も Claude API も呼ばず終了する", async () => {
+  const sendSpy = vi.fn();
+  const fetchSpy = vi.fn();
+  const res = await runCsvImportWithMcp({
+    event: { Records: [] },
+    settings: csvImportSettingsFromEnv({ CSV_INBOX_BUCKET_NAME: "csv-inbox-bucket" }),
+    s3Client: { send: sendSpy },
+    fetchImpl: fetchSpy as unknown as typeof fetch,
+  });
+
+  expect(res).toEqual({ processed: 0, results: [] });
+  expect(sendSpy).not.toHaveBeenCalled();
+  expect(fetchSpy).not.toHaveBeenCalled();
 });
