@@ -38,7 +38,6 @@ import {
   DEFAULT_OBSIDIAN_DAILY_FOLDER,
   DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER,
   DEFAULT_OBSIDIAN_KINDLE_FOLDER,
-  DEFAULT_OBSIDIAN_SUMMARY_FOLDER,
   DEFAULT_OBSIDIAN_VAULT_NAME,
 } from "../shared/const.ts";
 
@@ -200,41 +199,6 @@ class NotesPipelineStack extends Stack {
     notesInboxBucket.grantReadWrite(fn);
     notesInboxBucket.addEventNotification(EventType.OBJECT_CREATED, new LambdaDestination(fn), {
       prefix: `${DEFAULT_NOTES_INBOX_FOLDER}/`,
-    });
-
-    const weekly = createBunFunction("WeeklySummarizer", {
-      functionName: "craft-weekly-summarizer",
-      entry: path.join(lambdaDir, "weekly/weekly.ts"),
-      role: claudeLambdaRole,
-      memorySize: 512,
-      timeout: Duration.minutes(3),
-      reservedConcurrentExecutions: 1,
-      environment: {
-        SECRET_ID: secret.secretArn,
-        BEDROCK_REGION: this.region,
-        CLAUDE_MODEL_ID: DEFAULT_CLAUDE_WEEKLY_MODEL_ID,
-        OBSIDIAN_DAILY_FOLDER: DEFAULT_OBSIDIAN_DAILY_FOLDER,
-        OBSIDIAN_SUMMARY_FOLDER: DEFAULT_OBSIDIAN_SUMMARY_FOLDER,
-        CLAUDE_USAGE_TABLE_NAME: claudeUsage.tableName,
-        ...claudeWifEnv,
-      },
-    });
-
-    const reminder = createBunFunction("WeeklyReminder", {
-      functionName: "craft-weekly-reminder",
-      entry: path.join(lambdaDir, "reminder/reminder.ts"),
-      role: claudeLambdaRole,
-      memorySize: 256,
-      timeout: Duration.minutes(2),
-      reservedConcurrentExecutions: 1,
-      environment: {
-        SECRET_ID: secret.secretArn,
-        BEDROCK_REGION: this.region,
-        CLAUDE_MODEL_ID: DEFAULT_CLAUDE_WEEKLY_MODEL_ID,
-        OBSIDIAN_SUMMARY_FOLDER: DEFAULT_OBSIDIAN_SUMMARY_FOLDER,
-        CLAUDE_USAGE_TABLE_NAME: claudeUsage.tableName,
-        ...claudeWifEnv,
-      },
     });
 
     const csvImport = createBunFunction("CsvImport", {
@@ -530,26 +494,6 @@ class NotesPipelineStack extends Stack {
         ),
       }),
     );
-
-    new Schedule(this, "WeeklySummary", {
-      schedule: ScheduleExpression.cron({
-        minute: "0",
-        hour: "9",
-        weekDay: "SUN",
-        timeZone: TimeZone.ASIA_TOKYO,
-      }),
-      target: new LambdaInvoke(weekly, { retryAttempts: 0 }),
-    });
-
-    new Schedule(this, "WeeklyReminderSchedule", {
-      schedule: ScheduleExpression.cron({
-        minute: "0",
-        hour: "9",
-        weekDay: "SUN",
-        timeZone: TimeZone.ASIA_TOKYO,
-      }),
-      target: new LambdaInvoke(reminder, { retryAttempts: 0 }),
-    });
 
     new Schedule(this, "KindleSummary", {
       schedule: ScheduleExpression.cron({
