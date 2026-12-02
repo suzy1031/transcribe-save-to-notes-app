@@ -55,3 +55,31 @@ test("bunLambdaHandler はハンドラの例外をそのまま投げる", async 
     "boom",
   );
 });
+
+test("bunLambdaHandler は Bun Lambda レイヤーの LambdaRequest ラッパーから event をアンラップする", async () => {
+  let capturedEvent: unknown;
+  const adapter = bunLambdaHandler(async (event) => {
+    capturedEvent = event;
+    return { processed: 1 };
+  });
+
+  const s3Event = {
+    Records: [{ s3: { bucket: { name: "csv-bucket" }, object: { key: "csv_inbox/amounts.csv" } } }],
+  };
+  const response = await adapter.fetch(
+    new Request("https://lambda/", {
+      method: "POST",
+      body: JSON.stringify({
+        requestId: "req-1",
+        traceId: "trace-1",
+        functionArn: "arn:aws:lambda:ap-northeast-1:123456789012:function:csv-spreadsheet-import",
+        deadlineMs: Date.now() + 30_000,
+        event: s3Event,
+      }),
+    }),
+  );
+
+  expect(capturedEvent).toEqual(s3Event);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ processed: 1 });
+});
