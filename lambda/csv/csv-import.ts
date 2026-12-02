@@ -1,6 +1,6 @@
 import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
-import type { CsvImportSettings, S3EventLike } from "../../interfaces/csv.ts";
+import type { CsvImportSettings } from "../../interfaces/csv.ts";
 import type { S3ClientLike } from "../../interfaces/obsidian.ts";
 import type { Credentials } from "../../interfaces/shared.ts";
 import { bunLambdaHandler } from "../../shared/bun-handler.ts";
@@ -15,15 +15,18 @@ import {
 } from "../../shared/const.ts";
 import { runLogged } from "../../shared/job.ts";
 import { buildMcpServerDefinitions, callClaudeMessages } from "../../shared/llm.ts";
+import {
+  decodeS3ObjectKey,
+  encodeS3CopySource,
+  extractS3EventTargets,
+  type S3EventTarget,
+} from "../../shared/s3-event.ts";
 import { sanitizeErrorMessage } from "../../shared/sanitize-error.ts";
 import { loadCredentials, requireMcpAuthToken, settingsFromEnv } from "../../shared/settings.ts";
 import { tokyoDate } from "../../shared/tokyo-date.ts";
 
-export interface CsvS3Target {
-  bucket: string;
-  key: string;
-  filename: string;
-}
+export { decodeS3ObjectKey, encodeS3CopySource };
+export type CsvS3Target = S3EventTarget;
 
 export interface CsvImportFileResult {
   bucket: string;
@@ -53,57 +56,13 @@ export function csvImportSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): 
 }
 
 /**
- * S3 Event Notification の URL エンコード済みオブジェクトキー（スペースは `+`）を復元する。
- * @param rawKey S3 イベントの `object.key`
- * @returns デコード済みキー
- */
-export function decodeS3ObjectKey(rawKey: string): string {
-  try {
-    return decodeURIComponent(rawKey.replace(/\+/g, " "));
-  } catch {
-    return rawKey;
-  }
-}
-
-/**
- * S3 `CopyObjectCommand` の `CopySource` 向けにバケット名とキーを URL エンコードする。
- * @param bucket S3 バケット名
- * @param key S3 オブジェクトキー
- * @returns エンコード済み `CopySource` 文字列
- */
-export function encodeS3CopySource(bucket: string, key: string): string {
-  return `${bucket}/${key.split("/").map(encodeURIComponent).join("/")}`;
-}
-
-/**
  * S3 イベントから対象プレフィックス配下の `.csv` レコードを抽出する。
  * @param event Lambda イベント
  * @param inboxFolderName 受信フォルダプレフィックス（例: `csv_inbox`）
  * @returns 処理対象 S3 オブジェクト一覧
  */
 export function extractCsvS3Targets(event: unknown, inboxFolderName: string): CsvS3Target[] {
-  const s3Event = event as S3EventLike | undefined;
-  if (!s3Event || !Array.isArray(s3Event.Records)) return [];
-
-  const cleanInbox = inboxFolderName.replace(/^\/+|\/+$/g, "") || DEFAULT_CSV_INBOX_FOLDER;
-  const prefix = `${cleanInbox}/`;
-  const targets: CsvS3Target[] = [];
-
-  for (const record of s3Event.Records) {
-    const bucket = record?.s3?.bucket?.name?.trim();
-    const rawKey = record?.s3?.object?.key;
-    if (!bucket || !rawKey) continue;
-
-    const key = decodeS3ObjectKey(rawKey);
-    if (!key.startsWith(prefix)) continue;
-    if (!/\.csv$/i.test(key)) continue;
-
-    const filename = key.slice(prefix.length);
-    if (!filename || filename.includes("/")) continue;
-
-    targets.push({ bucket, key, filename });
-  }
-  return targets;
+  return extractS3EventTargets(event, inboxFolderName || DEFAULT_CSV_INBOX_FOLDER, [".csv"]);
 }
 
 export async function runCsvImportWithMcp({
