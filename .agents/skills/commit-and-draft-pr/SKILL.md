@@ -17,6 +17,7 @@ description: >-
 次をすべて満たすとき、別途「コミットして」「PR を作って」と言われていなくても実行する。
 
 - 依頼された実装・修正・テスト追加・リファクタが **完了** している
+- 障害・バグ修正（`fix:` 等）の場合は、`mistake-obsidian-repo-report` スキルで `mistakes/transcribe-save-to-notes-app/` へ記録済みである
 - ブランチが **`main` ではない**（`main` への push はユーザーが明示したときだけ）
 - ユーザーが **コミット不要・PR 不要** と言っていない
 
