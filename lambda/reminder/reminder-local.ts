@@ -5,7 +5,7 @@ import type { Credentials } from "../../interfaces/shared.ts";
 import { ALL_NOTES_SINCE } from "../../shared/const.ts";
 import { runLogged } from "../../shared/job.ts";
 import { EMPTY_REMINDER_MESSAGE, fitLineText } from "../../shared/line/helper.ts";
-import { createLineClient } from "../../shared/line/line.ts";
+import { createLocalLineClient } from "../../shared/mcp-config.ts";
 import { obsidianAppNoteLink } from "../../shared/obsidian/helper.ts";
 import { createLocalObsidianClient } from "../../shared/obsidian/local-obsidian.ts";
 import { resolveLocalVaultPath } from "../weekly/weekly-local.ts";
@@ -47,11 +47,11 @@ export async function runReminderLocal({
   const localObsidian = obsidian ?? createLocalObsidianClient({ vaultPath });
   const line =
     lineClient ??
-    createLineClient({
+    (await createLocalLineClient({
       channelAccessToken: credentials.lineChannelAccessToken,
       userId: credentials.lineUserId,
       fetchImpl,
-    });
+    }));
 
   const targetDate = reminderTargetDate(now);
   const candidates = reminderTitleCandidates(targetDate);

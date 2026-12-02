@@ -10,8 +10,8 @@ import { resolveLocalAnthropicAuth } from "../../shared/claude/local-credentials
 import { DEFAULT_CLAUDE_WEEKLY_MODEL_ID, DEFAULT_MCP_DOMAIN_NAME, MAX_SUMMARY_TOKENS } from "../../shared/const.ts";
 import { runLogged } from "../../shared/job.ts";
 import { EMPTY_WEEK_MESSAGE, fitLineText } from "../../shared/line/helper.ts";
-import { createLineClient } from "../../shared/line/line.ts";
 import { callClaudeMessages, requireNonEmptyText } from "../../shared/llm.ts";
+import { callMcpTool, createLocalLineClient, loadMcpServerConfig } from "../../shared/mcp-config.ts";
 import { createLocalObsidianClient } from "../../shared/obsidian/local-obsidian.ts";
 import { sanitizeErrorMessage } from "../../shared/sanitize-error.ts";
 import { SUMMARY_SYSTEM_PROMPT, wrapSummaryNotes } from "../../shared/summarize/summary-prompt.ts";
@@ -40,42 +40,14 @@ function localCredentialsFromEnv(env: NodeJS.ProcessEnv = process.env): Credenti
   };
 }
 
-async function fetchUsageReportViaMcp({
-  mcpAuthToken,
-  rootDomain,
-  fetchImpl,
-}: {
-  mcpAuthToken: string;
-  rootDomain: string;
-  fetchImpl: typeof fetch;
-}): Promise<string | null> {
-  const response = await fetchImpl(`https://usage.${rootDomain}/`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${mcpAuthToken}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "usage_get_weekly_report", arguments: { includeFxRate: true } },
-    }),
-  });
-  if (!response.ok) {
-    throw new Error(`Usage MCP returned ${response.status}`);
+async function resolveUsageConnection({ mcpAuthToken, rootDomain }: { mcpAuthToken?: string; rootDomain: string }) {
+  if (mcpAuthToken) {
+    return {
+      url: `https://usage.${rootDomain}/`,
+      headers: { authorization: `Bearer ${mcpAuthToken}` },
+    };
   }
-  const rpc = (await response.json()) as {
-    result?: { content?: Array<{ text?: string }> };
-    error?: { message?: string };
-  };
-  if (rpc.error) {
-    throw new Error(rpc.error.message || "Usage MCP error");
-  }
-  const rawText = rpc.result?.content?.[0]?.text;
-  if (!rawText) return null;
-  const payload = JSON.parse(rawText) as { report?: string; item?: unknown };
-  return payload.item && payload.report ? payload.report : null;
+  return loadMcpServerConfig("claude-usage");
 }
 
 async function resolveWeeklyUsageReport({
@@ -90,8 +62,17 @@ async function resolveWeeklyUsageReport({
   fetchImpl: typeof fetch;
 }): Promise<string | null> {
   try {
-    if (mcpAuthToken) {
-      return await fetchUsageReportViaMcp({ mcpAuthToken, rootDomain, fetchImpl });
+    const usageConn = await resolveUsageConnection({ mcpAuthToken, rootDomain });
+    if (usageConn) {
+      const rawText = await callMcpTool({
+        connection: usageConn,
+        toolName: "usage_get_weekly_report",
+        args: { includeFxRate: true },
+        fetchImpl,
+      });
+      if (!rawText) return null;
+      const payload = JSON.parse(rawText) as { report?: string; item?: unknown };
+      return payload.item && payload.report ? payload.report : null;
     }
     if (tableName) {
       const [item, usdJpyRate] = await Promise.all([
@@ -138,11 +119,11 @@ export async function runWeeklyLocal({
   const localObsidian = obsidian ?? createLocalObsidianClient({ vaultPath });
   const line =
     lineClient ??
-    createLineClient({
+    (await createLocalLineClient({
       channelAccessToken: credentials.lineChannelAccessToken,
       userId: credentials.lineUserId,
       fetchImpl,
-    });
+    }));
 
   const since = createdSinceDate(now);
   const today = tokyoDate(now);
