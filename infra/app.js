@@ -126,6 +126,17 @@ class NotesPipelineStack extends Stack {
       description: "IAM user name for Obsidian Remotely Save plugin",
     });
 
+    const csvInboxBucket = new Bucket(this, "CsvInboxBucket", {
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      encryption: BucketEncryption.S3_MANAGED,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    new CfnOutput(this, "CsvInboxBucketName", {
+      value: csvInboxBucket.bucketName,
+      description: "S3 bucket name for household CSV inbox and processed files",
+    });
+
     const claudeUsage = new Table(this, "ClaudeUsage", {
       tableName: "notes-pipeline-claude-usage",
       partitionKey: { name: "pk", type: AttributeType.STRING },
@@ -320,6 +331,23 @@ class NotesPipelineStack extends Stack {
     secret.grantRead(usageMcp);
     claudeUsage.grantReadWriteData(usageMcp);
 
+    const csvUpload = createBunFunction("CsvUpload", {
+      functionName: "csv-inbox-upload",
+      entry: path.join(lambdaDir, "csv/csv-upload.ts"),
+      memorySize: 256,
+      timeout: Duration.seconds(30),
+      reservedConcurrentExecutions: 1,
+      environment: {
+        SECRET_ID: secret.secretArn,
+        BEDROCK_REGION: this.region,
+        CSV_INBOX_BUCKET_NAME: csvInboxBucket.bucketName,
+        CSV_INBOX_FOLDER_NAME: DEFAULT_CSV_INBOX_FOLDER,
+      },
+    });
+
+    secret.grantRead(csvUpload);
+    csvInboxBucket.grantPut(csvUpload);
+
     const mcpRootDomain = process.env.MCP_DOMAIN_NAME || this.node.tryGetContext("mcpDomainName") || "";
     const mcpHostedZoneId = process.env.MCP_HOSTED_ZONE_ID || this.node.tryGetContext("mcpHostedZoneId") || "";
     const mcpCertificateArn = process.env.MCP_CERTIFICATE_ARN || this.node.tryGetContext("mcpCertificateArn") || "";
@@ -414,6 +442,14 @@ class NotesPipelineStack extends Stack {
         subdomainPrefix: "usage",
         fn: usageMcp,
         description: "Remote MCP endpoint URL for Claude weekly usage reports (requires Bearer token)",
+      });
+
+      mountMcpApi({
+        idPrefix: "CsvUpload",
+        apiName: "csv-inbox-upload-api",
+        subdomainPrefix: "csv-upload",
+        fn: csvUpload,
+        description: "CSV inbox upload endpoint URL for iOS Shortcuts (requires Bearer token)",
       });
     }
 
