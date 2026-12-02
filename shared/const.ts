@@ -43,6 +43,8 @@ export const IMAGE_MIME_PNG = "image/png";
 export const MAX_TRANSCRIPTION_TOKENS = 4096;
 export const MAX_SUMMARY_TOKENS = 4096;
 export const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
+export const MAX_CSV_UPLOAD_BYTES = 5 * 1024 * 1024;
+export const CSV_CONTENT_TYPE = "text/csv; charset=utf-8";
 
 /** Per-request timeout for Craft, LINE, Anthropic, and Google Drive HTTP calls. */
 export const EXTERNAL_API_FETCH_TIMEOUT_MS = 30_000;
