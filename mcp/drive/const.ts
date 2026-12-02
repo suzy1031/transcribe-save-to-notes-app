@@ -67,20 +67,4 @@ export const DRIVE_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
       required: ["fileId", "inboxFolderId"],
     },
   },
-  {
-    name: "drive_cleanup_companion_texts",
-    description:
-      "指定フォルダ内の対応する画像が残っていない不要な .txt ファイルを削除します（403 エラー時は processedFolderId へ移動）。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        inboxFolderId: { type: "string", description: "クリーンアップ対象のフォルダ ID" },
-        processedFolderId: {
-          type: "string",
-          description: "削除権限がない（403）場合の退避先フォルダ ID（省略可）",
-        },
-      },
-      required: ["inboxFolderId"],
-    },
-  },
 ];

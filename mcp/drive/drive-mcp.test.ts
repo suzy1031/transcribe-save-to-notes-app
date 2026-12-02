@@ -11,7 +11,6 @@ function createFakeDriveClient() {
     ["csv_inbox", "folder-csv"],
     ["kindle", "folder-kindle"],
   ]);
-  const deletedIds: string[] = [];
   const movedCalls: Array<{ fileId: string; addParentId: string; removeParentId: string }> = [];
   const moveToProcessedCalls: Array<{
     fileId: string;
@@ -19,17 +18,9 @@ function createFakeDriveClient() {
     processedFolderId: string;
     craftDocumentId: string;
   }> = [];
-  let forbidDeleteIds = new Set<string>();
 
   const filesByFolder = new Map<string, DriveFile[]>([
-    [
-      "folder-inbox",
-      [
-        { id: "img-1", name: "scan1.png", mimeType: "image/png" },
-        { id: "txt-1", name: "scan1.txt", mimeType: "text/plain" },
-        { id: "txt-orphan", name: "already_done.txt", mimeType: "text/plain" },
-      ],
-    ],
+    ["folder-inbox", [{ id: "img-1", name: "scan1.png", mimeType: "image/png" }]],
     ["folder-csv", [{ id: "csv-1", name: "amounts.csv", mimeType: "text/csv" }]],
     [
       "folder-kindle",
@@ -56,21 +47,10 @@ function createFakeDriveClient() {
     async listCsvFiles(folderId) {
       return (filesByFolder.get(folderId) ?? []).filter((f) => f.name.endsWith(".csv"));
     },
-    async listTextFiles(folderId) {
-      return (filesByFolder.get(folderId) ?? []).filter((f) => f.name.endsWith(".txt"));
-    },
     async download(fileId) {
       const buf = fileContents.get(fileId);
       if (!buf) throw new Error(`File not found: ${fileId}`);
       return buf;
-    },
-    async deleteFile(fileId) {
-      if (forbidDeleteIds.has(fileId)) {
-        const err = new Error("Drive API 403: Forbidden") as Error & { status?: number };
-        err.status = 403;
-        throw err;
-      }
-      deletedIds.push(fileId);
     },
     async moveFile(input) {
       movedCalls.push(input);
@@ -91,16 +71,12 @@ function createFakeDriveClient() {
 
   return {
     client,
-    deletedIds,
     movedCalls,
     moveToProcessedCalls,
-    setForbidDeleteIds: (ids: string[]) => {
-      forbidDeleteIds = new Set(ids);
-    },
   };
 }
 
-test("initialize と tools/list で Google Drive MCP の 4 ツールを返す", async () => {
+test("initialize と tools/list で Google Drive MCP の 3 ツールを返す", async () => {
   const { client } = createFakeDriveClient();
   const server = createDriveMcpServer({ drive: client });
 
@@ -128,7 +104,6 @@ test("initialize と tools/list で Google Drive MCP の 4 ツールを返す", 
     "drive_list_inbox_files",
     "drive_download_file",
     "drive_mark_as_processed",
-    "drive_cleanup_companion_texts",
   ]);
 });
 
@@ -173,8 +148,8 @@ test("drive_list_inbox_files は images / csv / kindle の一覧を返す", asyn
   });
 });
 
-test("drive_download_file と drive_mark_as_processed と drive_cleanup_companion_texts が動作する", async () => {
-  const { client, deletedIds, movedCalls, moveToProcessedCalls, setForbidDeleteIds } = createFakeDriveClient();
+test("drive_download_file と drive_mark_as_processed が動作する", async () => {
+  const { client, movedCalls, moveToProcessedCalls } = createFakeDriveClient();
   const server = createDriveMcpServer({ drive: client });
 
   const dlImgRes = (await server.handleMessage({
@@ -241,38 +216,6 @@ test("drive_download_file と drive_mark_as_processed と drive_cleanup_companio
     fileId: "csv-1",
     addParentId: "folder-csv-done",
     removeParentId: "folder-csv",
-  });
-
-  // 孤立 .txt のみ削除（scan1.txt は scan1.png が残っているため削除しない）
-  const cleanupRes = (await server.handleMessage({
-    jsonrpc: "2.0",
-    id: 10,
-    method: "tools/call",
-    params: {
-      name: "drive_cleanup_companion_texts",
-      arguments: { inboxFolderId: "folder-inbox", processedFolderId: "folder-processed" },
-    },
-  })) as JsonRpcSuccessResponse;
-  expect(JSON.parse((cleanupRes.result as McpToolCallResult).content[0].text)).toEqual({
-    deleted: ["txt-orphan"],
-    moved: [],
-  });
-  expect(deletedIds).toEqual(["txt-orphan"]);
-
-  // 403 時は processedFolderId へ退避移動
-  setForbidDeleteIds(["txt-orphan"]);
-  const cleanup403Res = (await server.handleMessage({
-    jsonrpc: "2.0",
-    id: 11,
-    method: "tools/call",
-    params: {
-      name: "drive_cleanup_companion_texts",
-      arguments: { inboxFolderId: "folder-inbox", processedFolderId: "folder-processed" },
-    },
-  })) as JsonRpcSuccessResponse;
-  expect(JSON.parse((cleanup403Res.result as McpToolCallResult).content[0].text)).toEqual({
-    deleted: [],
-    moved: ["txt-orphan"],
   });
 });
 

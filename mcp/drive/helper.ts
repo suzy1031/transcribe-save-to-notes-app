@@ -96,20 +96,3 @@ export function parseMarkAsProcessedArgs(args: Record<string, unknown>): {
     ...(noteKey ? { noteKey } : {}),
   };
 }
-
-/**
- * `drive_cleanup_companion_texts` ツール引数を検証・正規化する。
- * @param args ツール引数オブジェクト
- * @returns クリーンアップ対象・退避先フォルダ ID
- */
-export function parseCleanupCompanionTextsArgs(args: Record<string, unknown>): {
-  inboxFolderId: string;
-  processedFolderId?: string;
-} {
-  const inboxFolderId = requireNonEmptyString(args, "inboxFolderId");
-  const processedFolderId = optionalString(args, "processedFolderId");
-  return {
-    inboxFolderId,
-    ...(processedFolderId ? { processedFolderId } : {}),
-  };
-}

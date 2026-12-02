@@ -1,12 +1,6 @@
 import { expect, test } from "vitest";
 import { createDriveClient } from "./drive.ts";
-import {
-  escapeDriveQuery,
-  filterKindleBookFolders,
-  isSupportedImage,
-  orphanTextFiles,
-  resolveUniqueFolder,
-} from "./helper.ts";
+import { escapeDriveQuery, filterKindleBookFolders, isSupportedImage, resolveUniqueFolder } from "./helper.ts";
 
 const folder = (id: string, name: string) => ({
   id,
@@ -25,15 +19,6 @@ test("isSupportedImage はmimeがimageでも他形式を拒否する", () => {
   expect(isSupportedImage({ name: "note.heic", mimeType: "image/heic" })).toBe(false);
   expect(isSupportedImage({ name: "note.heic", mimeType: "image/jpeg" })).toBe(false);
   expect(isSupportedImage({ name: "note.txt", mimeType: "text/plain" })).toBe(false);
-});
-
-test("orphanTextFiles は画像が残る間は対応txtを残す", () => {
-  const texts = [
-    { id: "t1", name: "2026.10.30.txt" },
-    { id: "t2", name: "note.TXT" },
-  ];
-  const remaining = [{ id: "i1", name: "2026.10.30.png" }];
-  expect(orphanTextFiles(texts, remaining).map((file) => file.name)).toEqual(["note.TXT"]);
 });
 
 test("resolveUniqueFolder はフォルダ名がちょうど1件であることを要求する", () => {

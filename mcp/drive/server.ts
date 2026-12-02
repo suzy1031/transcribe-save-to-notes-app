@@ -1,6 +1,5 @@
 import type { DriveClient } from "../../interfaces/drive.ts";
 import { DEFAULT_KINDLE_BOOK_PREFIX } from "../../shared/const.ts";
-import { orphanTextFiles } from "../../shared/drive/helper.ts";
 import { sanitizeErrorMessage } from "../../shared/sanitize-error.ts";
 import {
   createJsonRpcError,
@@ -17,12 +16,7 @@ import {
   DRIVE_MCP_SERVER_VERSION,
   DRIVE_MCP_TOOLS,
 } from "./const.ts";
-import {
-  parseCleanupCompanionTextsArgs,
-  parseDownloadFileArgs,
-  parseListInboxArgs,
-  parseMarkAsProcessedArgs,
-} from "./helper.ts";
+import { parseDownloadFileArgs, parseListInboxArgs, parseMarkAsProcessedArgs } from "./helper.ts";
 
 /**
  * Google Drive ドメインの操作を MCP (Model Context Protocol) として公開するサーバーを生成する。
@@ -103,35 +97,6 @@ export function createDriveMcpServer({ drive, resolveDrive }: CreateDriveMcpServ
           ...(noteKey ? { noteKey } : {}),
           moved: true,
         });
-      }
-      case "drive_cleanup_companion_texts": {
-        const { inboxFolderId, processedFolderId } = parseCleanupCompanionTextsArgs(args);
-        const [textFiles, remainingImages] = await Promise.all([
-          client.listTextFiles(inboxFolderId),
-          client.listImages(inboxFolderId),
-        ]);
-        const orphans = orphanTextFiles(textFiles, remainingImages);
-        const deleted: string[] = [];
-        const moved: string[] = [];
-        for (const file of orphans) {
-          try {
-            await client.deleteFile(file.id);
-            deleted.push(file.id);
-          } catch (error) {
-            const err = error as Error & { status?: number };
-            if (err.status === 403 && processedFolderId) {
-              await client.moveFile({
-                fileId: file.id,
-                addParentId: processedFolderId,
-                removeParentId: inboxFolderId,
-              });
-              moved.push(file.id);
-            } else {
-              throw error;
-            }
-          }
-        }
-        return formatToolResult({ deleted, moved });
       }
       default:
         throw createJsonRpcError(JSONRPC_INVALID_PARAMS, `Unknown tool: ${name}`);

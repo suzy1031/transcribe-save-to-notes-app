@@ -58,40 +58,6 @@ export function isSupportedImage(file: { name?: string; mimeType?: string }): bo
 }
 
 /**
- * ファイル名から拡張子を除いたベース名（小文字）を返す。
- * @param name ファイル名
- * @returns 小文字の stem 文字列
- */
-export function fileStem(name?: string): string {
-  const base = path.basename(name ?? "");
-  const extension = path.extname(base);
-  return base.slice(0, base.length - extension.length).toLowerCase();
-}
-
-/**
- * ファイル拡張子が `.txt` であるかを判定する。
- * @param file ファイル名を含むオブジェクト
- * @returns `.txt` ファイルであれば `true`
- */
-export function isTextFile(file: { name?: string }): boolean {
-  return path.extname(file.name ?? "").toLowerCase() === ".txt";
-}
-
-/**
- * テキストファイル一覧から、対応する画像（同一 stem）が `remainingImages` に残っていない孤立テキストファイルを抽出する。
- * @param textFiles テキストファイル一覧
- * @param remainingImages 残っている画像ファイル一覧
- * @returns 対応画像が存在しないテキストファイルの配列
- */
-export function orphanTextFiles<T extends { name?: string }>(
-  textFiles: ReadonlyArray<T>,
-  remainingImages: ReadonlyArray<{ name?: string }>,
-): T[] {
-  const stems = new Set(remainingImages.map((file) => fileStem(file.name)));
-  return textFiles.filter((file) => isTextFile(file) && !stems.has(fileStem(file.name)));
-}
-
-/**
  * フォルダ検索結果から指定名の一意なフォルダを解決する。
  * 1 件のみ一致した場合は `{ ok: true, id }`、0 件または複数件の場合は `{ ok: false, count }` を返す。
  * @param files Drive ファイル一覧
