@@ -6,6 +6,7 @@ import type { Credentials } from "../../interfaces/shared.ts";
 import type { WeeklySettings } from "../../interfaces/weekly.ts";
 import { formatWeeklyUsage, getWeeklyUsage } from "../../shared/claude/claude-usage.ts";
 import { fetchUsdJpyRate } from "../../shared/claude/fx-rate.ts";
+import { resolveLocalAnthropicAuth } from "../../shared/claude/local-credentials.ts";
 import { DEFAULT_CLAUDE_WEEKLY_MODEL_ID, DEFAULT_MCP_DOMAIN_NAME, MAX_SUMMARY_TOKENS } from "../../shared/const.ts";
 import { runLogged } from "../../shared/job.ts";
 import { EMPTY_WEEK_MESSAGE, fitLineText } from "../../shared/line/helper.ts";
@@ -177,8 +178,13 @@ export async function runWeeklyLocal({
     };
   }
 
-  const rawSummary = await callClaudeMessages({
+  const auth = await resolveLocalAnthropicAuth({
     apiKey: credentials.anthropicApiKey,
+    fetchImpl,
+  });
+
+  const rawSummary = await callClaudeMessages({
+    auth,
     wif: settings.anthropicWif,
     modelId: process.env.CLAUDE_MODEL_ID || DEFAULT_CLAUDE_WEEKLY_MODEL_ID,
     maxTokens: MAX_SUMMARY_TOKENS,
