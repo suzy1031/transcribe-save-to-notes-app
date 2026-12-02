@@ -197,3 +197,40 @@ test("API Gateway HTTP API v2 イベント形式（isBase64Encoded: true）か�
   });
   expect(s3.commands[0].input.Body).toEqual(pngBytes);
 });
+
+test("Bun Lambda レイヤーが request.body を UTF-8 破壊しても request.aws の Base64 からバイナリを復元できる", async () => {
+  const s3 = createMockS3();
+  const handler = createNotesUploadFetchHandler({
+    env: { NOTES_INBOX_BUCKET_NAME: "notes-inbox-bucket" },
+    s3Client: s3.client,
+    resolveAuthToken: async () => "secret-token",
+  });
+
+  const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x80, 0xfe, 0xff, 0xd9]);
+  const corruptedUtf8Body = jpegBytes.toString("utf8");
+  const req = new Request("https://notes-upload.infra-practice.jp/", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer secret-token",
+      "content-type": IMAGE_MIME_JPEG,
+      "x-file-name": "IMG_0051.jpg",
+    },
+    body: corruptedUtf8Body,
+  }) as Request & { aws?: unknown };
+
+  req.aws = {
+    version: "2.0",
+    headers: {
+      authorization: "Bearer secret-token",
+      "content-type": IMAGE_MIME_JPEG,
+      "x-file-name": "IMG_0051.jpg",
+    },
+    requestContext: { http: { method: "POST" } },
+    body: jpegBytes.toString("base64"),
+    isBase64Encoded: true,
+  };
+
+  const res = await handler.fetch(req);
+  expect(res.status).toBe(202);
+  expect(s3.commands[0].input.Body).toEqual(jpegBytes);
+});
