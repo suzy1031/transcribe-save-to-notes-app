@@ -34,6 +34,7 @@ import {
   DEFAULT_KINDLE_DRIVE_PARENT,
   DEFAULT_KINDLE_PROCESSED_FOLDER,
   DEFAULT_NOTES_INBOX_FOLDER,
+  DEFAULT_NOTES_PROCESSED_FOLDER,
   DEFAULT_OBSIDIAN_DAILY_FOLDER,
   DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER,
   DEFAULT_OBSIDIAN_KINDLE_FOLDER,
@@ -188,9 +189,17 @@ class NotesPipelineStack extends Stack {
         BEDROCK_REGION: this.region,
         OBSIDIAN_DAILY_FOLDER: DEFAULT_OBSIDIAN_DAILY_FOLDER,
         CLAUDE_MODEL_ID: DEFAULT_CLAUDE_TRANSCRIBE_MODEL_ID,
+        NOTES_INBOX_BUCKET_NAME: notesInboxBucket.bucketName,
+        NOTES_INBOX_FOLDER_NAME: DEFAULT_NOTES_INBOX_FOLDER,
+        NOTES_PROCESSED_FOLDER_NAME: DEFAULT_NOTES_PROCESSED_FOLDER,
         CLAUDE_USAGE_TABLE_NAME: claudeUsage.tableName,
         ...claudeWifEnv,
       },
+    });
+
+    notesInboxBucket.grantReadWrite(fn);
+    notesInboxBucket.addEventNotification(EventType.OBJECT_CREATED, new LambdaDestination(fn), {
+      prefix: `${DEFAULT_NOTES_INBOX_FOLDER}/`,
     });
 
     const weekly = createBunFunction("WeeklySummarizer", {
@@ -521,15 +530,6 @@ class NotesPipelineStack extends Stack {
         ),
       }),
     );
-
-    new Schedule(this, "MorningBatch", {
-      schedule: ScheduleExpression.cron({
-        minute: "0/10",
-        hour: "8-11",
-        timeZone: TimeZone.ASIA_TOKYO,
-      }),
-      target: new LambdaInvoke(fn, { retryAttempts: 0 }),
-    });
 
     new Schedule(this, "WeeklySummary", {
       schedule: ScheduleExpression.cron({
