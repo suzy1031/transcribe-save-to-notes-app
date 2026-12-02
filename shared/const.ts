@@ -3,6 +3,8 @@ export const DEFAULT_AWS_REGION = "ap-northeast-1";
 
 export const INBOX_FOLDER_NAME = "00_notes_inbox";
 export const PROCESSED_DRIVE_FOLDER_NAME = "01_processed";
+export const DEFAULT_NOTES_INBOX_FOLDER = "notes_inbox";
+export const DEFAULT_NOTES_PROCESSED_FOLDER = "notes_processed";
 
 export const DEFAULT_OBSIDIAN_VAULT_NAME = "ks-vault";
 export const DEFAULT_OBSIDIAN_DAILY_FOLDER = "00_daily_notes";
