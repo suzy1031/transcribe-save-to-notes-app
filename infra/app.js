@@ -19,7 +19,8 @@ import { Architecture, Code, Function as LambdaFunction, LayerVersion, Runtime }
 import { RetentionDays } from "aws-cdk-lib/aws-logs";
 import { ARecord, HostedZone, RecordTarget } from "aws-cdk-lib/aws-route53";
 import { ApiGatewayv2DomainProperties } from "aws-cdk-lib/aws-route53-targets";
-import { BlockPublicAccess, Bucket, BucketEncryption, HttpMethods } from "aws-cdk-lib/aws-s3";
+import { BlockPublicAccess, Bucket, BucketEncryption, EventType, HttpMethods } from "aws-cdk-lib/aws-s3";
+import { LambdaDestination } from "aws-cdk-lib/aws-s3-notifications";
 import { Schedule, ScheduleExpression } from "aws-cdk-lib/aws-scheduler";
 import { LambdaInvoke } from "aws-cdk-lib/aws-scheduler-targets";
 import { Secret } from "aws-cdk-lib/aws-secretsmanager";
@@ -226,11 +227,18 @@ class NotesPipelineStack extends Stack {
         BEDROCK_REGION: this.region,
         CLAUDE_MODEL_ID: DEFAULT_CLAUDE_WEEKLY_MODEL_ID,
         OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER: DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER,
+        CSV_INBOX_BUCKET_NAME: csvInboxBucket.bucketName,
         CSV_INBOX_FOLDER_NAME: DEFAULT_CSV_INBOX_FOLDER,
         CSV_PROCESSED_FOLDER_NAME: DEFAULT_CSV_PROCESSED_FOLDER,
         CLAUDE_USAGE_TABLE_NAME: claudeUsage.tableName,
         ...claudeWifEnv,
       },
+    });
+
+    csvInboxBucket.grantReadWrite(csvImport);
+    csvInboxBucket.addEventNotification(EventType.OBJECT_CREATED, new LambdaDestination(csvImport), {
+      prefix: `${DEFAULT_CSV_INBOX_FOLDER}/`,
+      suffix: ".csv",
     });
 
     const kindle = createBunFunction("KindleSummarizer", {
@@ -503,16 +511,6 @@ class NotesPipelineStack extends Stack {
         timeZone: TimeZone.ASIA_TOKYO,
       }),
       target: new LambdaInvoke(reminder, { retryAttempts: 0 }),
-    });
-
-    new Schedule(this, "CsvImportSchedule", {
-      schedule: ScheduleExpression.cron({
-        minute: "0",
-        hour: "10",
-        weekDay: "SUN",
-        timeZone: TimeZone.ASIA_TOKYO,
-      }),
-      target: new LambdaInvoke(csvImport, { retryAttempts: 0 }),
     });
 
     new Schedule(this, "KindleSummary", {

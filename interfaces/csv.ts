@@ -7,9 +7,21 @@ export interface FileLike {
 }
 
 export interface CsvImportSettings extends BaseSettings {
+  csvInboxBucketName: string;
   inboxFolderName: string;
   processedFolderName: string;
   householdBudgetFolder: string;
+}
+
+export interface S3EventRecordLike {
+  s3?: {
+    bucket?: { name?: string };
+    object?: { key?: string };
+  };
+}
+
+export interface S3EventLike {
+  Records?: S3EventRecordLike[];
 }
 
 export interface CsvUploadSettings extends BaseSettings {
