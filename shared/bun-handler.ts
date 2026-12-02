@@ -10,10 +10,27 @@ function parseDeadlineMs(headerValue: string | null): number {
   return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
 }
 
+function isBunLambdaRequest(value: unknown): value is {
+  requestId: string;
+  functionArn: string;
+  event: unknown;
+} {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return typeof record.requestId === "string" && typeof record.functionArn === "string" && "event" in record;
+}
+
 async function parseEvent(request: Request): Promise<unknown> {
   const text = await request.text();
   if (text.trim() === "") return {};
-  return JSON.parse(text);
+  const parsed: unknown = JSON.parse(text);
+  // Bun Lambda レイヤーは非 HTTP イベントを { requestId, traceId, functionArn, deadlineMs, event } でラップして渡す
+  if (isBunLambdaRequest(parsed)) {
+    return parsed.event ?? {};
+  }
+  return parsed;
 }
 
 export function bunLambdaHandler<TResult>(
