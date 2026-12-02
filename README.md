@@ -63,6 +63,9 @@ iOS ショートカット等から専用 S3 バケットへアップロードさ
 | **`KsVaultWeeklySummary`** | `lambda/weekly/weekly-local.ts` | 毎週日曜 9:00 | ローカル `ks-vault/00_daily_notes` から直近 7 日間を要約し、`daily_note_summaries` へ直接保存。LINE 通知と `claude-usage` レポート送信を行う |
 | **`KsVaultWeeklyReminder`** | `lambda/reminder/reminder-local.ts` | 毎週日曜 9:00 | ローカル `ks-vault/daily_note_summaries` から 7 日前の週次まとめを検索し、ディープリンク付きで LINE リマインド通知する |
 
+- **Vault パス**: 環境変数 `OBSIDIAN_VAULT_PATH`（省略時は `~/iCloudDrive/iCloud~md~obsidian/ks-vault`）を直接読み書きします。
+- **認証**: Claude API は `ANTHROPIC_API_KEY` 未設定時に `%APPDATA%\Anthropic\`（`ant auth login` の資格情報ファイル）を自動参照・リフレッシュし、LINE 通知と利用量レポートは `~/.gemini/config/mcp_config.json` の `line-notification` / `claude-usage` MCP 設定を自動参照します（`.env` なしでも動作）。
+
 ## コマンド
 
 ```sh
@@ -70,6 +73,8 @@ bun install
 bun run check
 bun run typecheck
 bun run test
+bun run lambda/weekly/weekly-local.ts
+bun run lambda/reminder/reminder-local.ts
 bunx cdk synth
 bunx cdk deploy
 ```
