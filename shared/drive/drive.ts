@@ -3,14 +3,13 @@ import type { AuthClientLike, CreateDriveClientOptions, DriveClient, DriveFile }
 import { IMAGE_MIME_JPEG, IMAGE_MIME_PNG, JSON_CONTENT_TYPE } from "../const.ts";
 import { isCsvFile } from "../csv/csv.ts";
 import { withFetchTimeout } from "../fetch-with-timeout.ts";
-import { formatHttpErrorDetail, parseApiErrorDetail } from "../sanitize-error.ts";
+import { formatHttpErrorDetail } from "../sanitize-error.ts";
 import { DRIVE_SCOPE, FOLDER_MIME } from "./const.ts";
 import {
   driveUrl,
   escapeDriveQuery,
   filterKindleBookFolders,
   isSupportedImage,
-  isTextFile,
   readJson,
   resolveUniqueFolder,
 } from "./helper.ts";
@@ -92,14 +91,6 @@ export function createDriveClient({
       return files.filter(isCsvFile);
     },
 
-    async listTextFiles(folderId: string) {
-      const files = await listAll(
-        `'${folderId}' in parents and trashed = false and name contains '.txt'`,
-        "id,name,mimeType",
-      );
-      return files.filter(isTextFile);
-    },
-
     async download(fileId: string) {
       const url = driveUrl(`/files/${fileId}`, {
         alt: "media",
@@ -111,17 +102,6 @@ export function createDriveClient({
         throw new Error(`Drive download ${formatHttpErrorDetail(response.status, text, response.statusText)}`);
       }
       return Buffer.from(await response.arrayBuffer());
-    },
-
-    async deleteFile(fileId: string) {
-      const url = driveUrl(`/files/${fileId}`, { supportsAllDrives: "true" });
-      const response = await request(url, { method: "DELETE" });
-      if (response.ok) return;
-      const text = await response.text();
-      const message = parseApiErrorDetail(text).slice(0, 200) || response.statusText || String(response.status);
-      const error = new Error(`Drive API ${response.status}: ${message}`) as Error & { status?: number };
-      error.status = response.status;
-      throw error;
     },
 
     async moveFile({ fileId, addParentId, removeParentId }) {

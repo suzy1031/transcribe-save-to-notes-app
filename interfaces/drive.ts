@@ -27,9 +27,7 @@ export interface DriveClient {
   findUniqueFolder(name: string): Promise<FolderResolution>;
   listImages(folderId: string): Promise<DriveFile[]>;
   listCsvFiles(folderId: string): Promise<DriveFile[]>;
-  listTextFiles(folderId: string): Promise<DriveFile[]>;
   download(fileId: string): Promise<Buffer>;
-  deleteFile(fileId: string): Promise<void>;
   moveFile(input: { fileId: string; addParentId: string; removeParentId: string }): Promise<void>;
   moveToProcessed(input: {
     fileId: string;
