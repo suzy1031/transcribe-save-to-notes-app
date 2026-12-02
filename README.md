@@ -1,6 +1,6 @@
 # transcribe-save-to-notes-app
 
-Google Drive 上の手書きノート画像・Kindle スクリーンショット・家計簿 CSV を Claude API とリモート MCP サーバー経由で処理し、S3 バックエンドの Obsidian Vault への保存や LINE 通知を行う自動化パイプラインです。
+iOS ショートカット等から専用 S3 バケットへアップロードされた手書きノート画像・家計簿 CSV（S3 イベント駆動）や、Google Drive 上の Kindle スクリーンショットを Claude API とリモート MCP サーバー経由で処理し、S3 バックエンドの Obsidian Vault への保存や LINE 通知を行う自動化パイプラインです。
 
 ## MCP 一覧
 
@@ -22,10 +22,9 @@ Google Drive 上の手書きノート画像・Kindle スクリーンショット
 
 | 種別 | 名前 | 概要 |
 | :--- | :--- | :--- |
-| Tool | `drive_list_inbox_files` | 指定フォルダ（`images`: `00_notes_inbox` / `csv`: `csv_inbox` / `kindle`: `kindle_*`）内の未処理ファイル・フォルダ一覧を取得 |
+| Tool | `drive_list_inbox_files` | 指定フォルダ（`images` / `csv` / `kindle`: `kindle_*`）内の未処理ファイル・フォルダ一覧を取得 |
 | Tool | `drive_download_file` | 指定した `fileId` のファイル内容を `base64`（画像等）または `utf8`（CSV 等）でダウンロード |
 | Tool | `drive_mark_as_processed` | 処理済みファイルを移動先フォルダへ移動し、任意で `appProperties` に保存先ノートキーを記録 |
-| Tool | `drive_cleanup_companion_texts` | 対応する画像が残っていない孤立 `.txt` ファイルを削除（403 エラー時は処理済みフォルダへ退避） |
 
 ### 家計簿 CSV (`household-csv-mcp`)
 
@@ -49,12 +48,14 @@ Google Drive 上の手書きノート画像・Kindle スクリーンショット
 
 ## Lambda 一覧
 
-| 種類 | 関数名（Construct ID） | エントリポイント | スケジュール（JST） | 利用 MCP | 概要 |
+| 種類 | 関数名（Construct ID） | エントリポイント | トリガー / スケジュール（JST） | 利用 MCP | 概要 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **デイリー文字起こし** | 自動生成<br>(`Handler`) | `lambda/inbox/index.ts` | 毎日 8:00〜11:50<br>（10 分おき） | `obsidian`<br>`drive`<br>`line` | Google Drive（`00_notes_inbox`）の手書きノート画像を取得し、Claude で文字起こしして Obsidian（`00_daily_notes`）へ保存・追記。処理済みフォルダ（`01_processed`）への移動、孤立 `.txt` の削除、LINE 通知を行い、トークン使用量を記録する |
+| **手書き画像アップロード** | `notes-inbox-upload`<br>(`NotesUpload`) | `lambda/inbox/notes-upload.ts` | HTTP API (`POST /`)<br>`notes-upload.<domain>` | なし | iOS ショートカット等から Bearer 認証付きで画像（JPEG/PNG/GIF/WebP）を受け取り、`NotesInboxBucket` の `notes_inbox/` へ保存して即座に `202 Accepted` を返す |
+| **デイリー文字起こし** | 自動生成<br>(`Handler`) | `lambda/inbox/index.ts` | S3 Event (`OBJECT_CREATED`)<br>`NotesInboxBucket/notes_inbox/` | `obsidian`<br>`line` | `NotesInboxBucket` に保存された手書きノート画像を Claude で文字起こしして Obsidian（`00_daily_notes`）へ保存・追記。処理済みフォルダ（`notes_processed/`）へ移動し、LINE 通知とトークン使用量記録を行う |
+| **家計簿 CSV アップロード** | `csv-inbox-upload`<br>(`CsvUpload`) | `lambda/csv/csv-upload.ts` | HTTP API (`POST /`)<br>`csv-upload.<domain>` | なし | iOS ショートカット等から Bearer 認証付きで家計簿 CSV を受け取り、`CsvInboxBucket` の `csv_inbox/` へ保存して即座に `202 Accepted` を返す |
+| **家計簿 CSV 取り込み** | `csv-spreadsheet-import`<br>(`CsvImport`) | `lambda/csv/csv-import.ts` | S3 Event (`OBJECT_CREATED`)<br>`CsvInboxBucket/csv_inbox/*.csv` | `csv`<br>`obsidian`<br>`line` | `CsvInboxBucket` の家計簿 CSV を取得し、同月の過去ノートを参照して各種合計・月次累計付きの Markdown テーブルへ整形。Obsidian（`household_budget`）へ保存後 `csv_processed/` へ移動し、結果を LINE 通知する |
 | **週次要約** | `craft-weekly-summarizer`<br>(`WeeklySummarizer`) | `lambda/weekly/weekly.ts` | 毎週日曜 9:00 | `obsidian`<br>`line`<br>`usage` | Obsidian（`00_daily_notes`）から直近 7 日間のノートを取得して週次サマリーを作成し、`daily_note_summaries` へ保存。要約本文と今週の Claude API 利用量レポートを LINE に通知する |
 | **週次リマインダー** | `craft-weekly-reminder`<br>(`WeeklyReminder`) | `lambda/reminder/reminder.ts` | 毎週日曜 9:00 | `obsidian`<br>`line` | Obsidian（`daily_note_summaries`）から 7 日前の週次まとめを検索（作成日検索＋0 件時はタイトル一致フォールバック）し、ディープリンク付きで LINE にリマインド通知する |
-| **家計簿 CSV 取り込み** | `csv-spreadsheet-import`<br>(`CsvImport`) | `lambda/csv/csv-import.ts` | 毎週日曜 10:00 | `drive`<br>`csv`<br>`obsidian`<br>`line` | Google Drive（`csv_inbox`）の家計簿 CSV を取得し、同月の過去ノートを参照して各種合計・月次累計付きの Markdown テーブルへ整形。Obsidian（`household_budget`）へ保存後 `csv_processed` へ移動し、結果を LINE 通知する |
 | **Kindle 画像要約** | `craft-kindle-summarizer`<br>(`KindleSummarizer`) | `lambda/kindle/kindle.ts` | 毎週月曜 6:00 | `obsidian`<br>`drive`<br>`line` | Google Drive の `kindle` 親フォルダ配下にある書籍フォルダ（`kindle_*`）からスクリーンショット画像を取得し、Claude でハイライト抜粋・要約して Obsidian（`kindle`）へ保存・追記。各書籍フォルダ内の `processed` へ移動し、LINE 通知する |
 
 ## コマンド
