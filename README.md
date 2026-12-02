@@ -54,9 +54,14 @@ iOS ショートカット等から専用 S3 バケットへアップロードさ
 | **デイリー文字起こし** | 自動生成<br>(`Handler`) | `lambda/inbox/index.ts` | S3 Event (`OBJECT_CREATED`)<br>`NotesInboxBucket/notes_inbox/` | `obsidian`<br>`line` | `NotesInboxBucket` に保存された手書きノート画像を Claude で文字起こしして Obsidian（`00_daily_notes`）へ保存・追記。処理済みフォルダ（`notes_processed/`）へ移動し、LINE 通知とトークン使用量記録を行う |
 | **家計簿 CSV アップロード** | `csv-inbox-upload`<br>(`CsvUpload`) | `lambda/csv/csv-upload.ts` | HTTP API (`POST /`)<br>`csv-upload.<domain>` | なし | iOS ショートカット等から Bearer 認証付きで家計簿 CSV を受け取り、`CsvInboxBucket` の `csv_inbox/` へ保存して即座に `202 Accepted` を返す |
 | **家計簿 CSV 取り込み** | `csv-spreadsheet-import`<br>(`CsvImport`) | `lambda/csv/csv-import.ts` | S3 Event (`OBJECT_CREATED`)<br>`CsvInboxBucket/csv_inbox/*.csv` | `csv`<br>`obsidian`<br>`line` | `CsvInboxBucket` の家計簿 CSV を取得し、同月の過去ノートを参照して各種合計・月次累計付きの Markdown テーブルへ整形。Obsidian（`household_budget`）へ保存後 `csv_processed/` へ移動し、結果を LINE 通知する |
-| **週次要約** | `craft-weekly-summarizer`<br>(`WeeklySummarizer`) | `lambda/weekly/weekly.ts` | 毎週日曜 9:00 | `obsidian`<br>`line`<br>`usage` | Obsidian（`00_daily_notes`）から直近 7 日間のノートを取得して週次サマリーを作成し、`daily_note_summaries` へ保存。要約本文と今週の Claude API 利用量レポートを LINE に通知する |
-| **週次リマインダー** | `craft-weekly-reminder`<br>(`WeeklyReminder`) | `lambda/reminder/reminder.ts` | 毎週日曜 9:00 | `obsidian`<br>`line` | Obsidian（`daily_note_summaries`）から 7 日前の週次まとめを検索（作成日検索＋0 件時はタイトル一致フォールバック）し、ディープリンク付きで LINE にリマインド通知する |
 | **Kindle 画像要約** | `craft-kindle-summarizer`<br>(`KindleSummarizer`) | `lambda/kindle/kindle.ts` | 毎週月曜 6:00 | `obsidian`<br>`drive`<br>`line` | Google Drive の `kindle` 親フォルダ配下にある書籍フォルダ（`kindle_*`）からスクリーンショット画像を取得し、Claude でハイライト抜粋・要約して Obsidian（`kindle`）へ保存・追記。各書籍フォルダ内の `processed` へ移動し、LINE 通知する |
+
+## Windows タスクスケジューラ（ローカル実行）
+
+| タスク名 | エントリポイント | スケジュール（JST） | 概要 |
+| :--- | :--- | :--- | :--- |
+| **`KsVaultWeeklySummary`** | `lambda/weekly/weekly-local.ts` | 毎週日曜 9:00 | ローカル `ks-vault/00_daily_notes` から直近 7 日間を要約し、`daily_note_summaries` へ直接保存。LINE 通知と `claude-usage` レポート送信を行う |
+| **`KsVaultWeeklyReminder`** | `lambda/reminder/reminder-local.ts` | 毎週日曜 9:00 | ローカル `ks-vault/daily_note_summaries` から 7 日前の週次まとめを検索し、ディープリンク付きで LINE リマインド通知する |
 
 ## コマンド
 
