@@ -1,4 +1,10 @@
-﻿import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+﻿import {
+  CopyObjectCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+} from "@aws-sdk/client-s3";
 import { expect, test, vi } from "vitest";
 import {
   appendCashTotalRow,
@@ -16,7 +22,7 @@ import {
   decodeS3ObjectKey,
   encodeS3CopySource,
   extractCsvS3Targets,
-  runCsvImportWithMcp,
+  runCsvImport,
 } from "./csv-import.ts";
 
 test("parseCsv は引用符、カンマ、セル内改行、BOM、CRLFを読む", () => {
@@ -362,59 +368,89 @@ test("decodeS3ObjectKey と extractCsvS3Targets は URL エンコード済みキ
   ]);
 });
 
-test("runCsvImportWithMcp は S3 から CSV を取得し csv / obsidian / line の MCP で処理後に csv_processed/ へ移動する", async () => {
+test("runCsvImport は S3 から CSV を取得し過去ノートと累計計算のうえ Obsidian Vault 保存・LINE 通知後に csv_processed/ へ移動する", async () => {
   const s3Commands: unknown[] = [];
-  const csvContent = "金額,内容,支払,区分,日付\n1000,ランチ,現金,,2026-12-02\n";
+  const csvContent = [
+    "金額,日付,メモ,カテゴリー名",
+    "-500,2026/11/28,,タバコ",
+    "-343,2026/11/28,食費,デビット支払い",
+    "-1440,2026/11/28,現金,食費 - ひとり",
+  ].join("\n");
+  const previousNoteMarkdown = [
+    "---",
+    'title: "2026-11-21_amounts"',
+    "date: 2026-11-21",
+    "---",
+    "",
+    "| 金額 | 日付 | メモ | カテゴリー名 |",
+    "| --- | --- | --- | --- |",
+    "| -1000 | 2026/11/20 | 食費 | デビット支払い |",
+    "| -200 | 2026/11/20 | 現金 | 食費 |",
+  ].join("\n");
+
   const mockS3 = {
     send: vi.fn(async (command: unknown) => {
       s3Commands.push(command);
       if (command instanceof GetObjectCommand) {
+        if (command.input.Bucket === "csv-inbox-bucket") {
+          return {
+            Body: {
+              transformToString: async () => csvContent,
+            },
+          };
+        }
+        if (
+          command.input.Bucket === "notes-vault-bucket" &&
+          command.input.Key === "household_budget/2026-11-21_amounts.md"
+        ) {
+          return {
+            Body: {
+              transformToString: async () => previousNoteMarkdown,
+            },
+          };
+        }
+      }
+      if (command instanceof ListObjectsV2Command) {
         return {
-          Body: {
-            transformToString: async () => csvContent,
-          },
+          Contents: [
+            {
+              Key: "household_budget/2026-11-21_amounts.md",
+              LastModified: new Date("2026-11-21T00:00:00Z"),
+            },
+          ],
+          IsTruncated: false,
         };
       }
       return {};
     }),
   };
 
-  const payloads: Array<{ headers: Headers; body: Record<string, unknown> }> = [];
-  const res = await runCsvImportWithMcp({
+  const pushedMessages: string[] = [];
+  const mockLine = {
+    push: vi.fn(async (text: string) => {
+      pushedMessages.push(text);
+    }),
+  };
+
+  const res = await runCsvImport({
     event: {
       Records: [
         {
           s3: {
             bucket: { name: "csv-inbox-bucket" },
-            object: { key: "csv_inbox/2026%E5%B9%B4+12%E6%9C%88.csv" },
+            object: { key: "csv_inbox/amounts.csv" },
           },
         },
       ],
     },
-    settings: csvImportSettingsFromEnv({ CSV_INBOX_BUCKET_NAME: "csv-inbox-bucket" }),
-    credentials: {
-      anthropicApiKey: "sk-ant-test",
-      lineChannelAccessToken: "",
-      lineUserId: "",
-      mcpAuthToken: "mcp-csv-token",
-    },
+    settings: csvImportSettingsFromEnv({
+      NOTES_BUCKET_NAME: "notes-vault-bucket",
+      OBSIDIAN_VAULT_NAME: "ks-vault",
+      CSV_INBOX_BUCKET_NAME: "csv-inbox-bucket",
+    }),
     s3Client: mockS3,
-    now: new Date("2026-12-02T00:00:00Z"),
-    fetchImpl: async (_url, options) => {
-      payloads.push({
-        headers: new Headers(options?.headers),
-        body: JSON.parse(String(options?.body ?? "{}")),
-      });
-      return new Response(
-        JSON.stringify({
-          model: "claude-haiku-5-5",
-          usage: { input_tokens: 30, output_tokens: 15 },
-          content: [{ type: "text", text: "CSV取り込み完了" }],
-        }),
-        { status: 200 },
-      );
-    },
-    recordUsage: async () => {},
+    lineClient: mockLine,
+    now: new Date("2026-11-29T00:00:00Z"),
   });
 
   expect(res).toEqual({
@@ -422,59 +458,49 @@ test("runCsvImportWithMcp は S3 から CSV を取得し csv / obsidian / line �
     results: [
       {
         bucket: "csv-inbox-bucket",
-        sourceKey: "csv_inbox/2026年 12月.csv",
-        processedKey: "csv_processed/2026年 12月.csv",
-        responseText: "CSV取り込み完了",
+        sourceKey: "csv_inbox/amounts.csv",
+        processedKey: "csv_processed/amounts.csv",
+        title: "2026-11-29_amounts",
+        noteKey: "household_budget/2026-11-29_amounts.md",
+        skipped: false,
+        rowCount: 10,
       },
     ],
   });
 
-  expect(payloads[0].headers.get("anthropic-beta")).toBe("mcp-client-2025-11-20");
-  expect(payloads[0].body.mcp_servers).toEqual([
-    {
-      type: "url",
-      url: "https://csv.infra-practice.jp/",
-      name: "household-csv",
-      authorization_token: "mcp-csv-token",
-    },
-    {
-      type: "url",
-      url: "https://obsidian.infra-practice.jp/",
-      name: "obsidian-s3",
-      authorization_token: "mcp-csv-token",
-    },
-    {
-      type: "url",
-      url: "https://line.infra-practice.jp/",
-      name: "line-notification",
-      authorization_token: "mcp-csv-token",
-    },
-  ]);
+  const putCommand = s3Commands.find((cmd) => cmd instanceof PutObjectCommand) as PutObjectCommand;
+  expect(putCommand).toBeDefined();
+  expect(putCommand.input.Bucket).toBe("notes-vault-bucket");
+  expect(putCommand.input.Key).toBe("household_budget/2026-11-29_amounts.md");
+  const body = String(putCommand.input.Body);
+  expect(body).toContain('title: "2026-11-29_amounts"');
+  expect(body).toContain("  - household-budget");
+  expect(body).toContain("| -2283 |  |  |  |");
+  expect(body).toContain("| -343 |  |  | デビット支払い合計 |");
+  expect(body).toContain("| -1440 |  |  | 現金支払い |");
+  expect(body).toContain("| -3483 |  |  | 累計 合計 |");
+  expect(body).toContain("| -1343 |  |  | デビット 合計 |");
+  expect(body).toContain("| -1640 |  |  | 現金 合計 |");
 
-  const messages = payloads[0].body.messages as Array<{ content: string }>;
-  expect(messages[0].content).toContain("2026年 12月.csv");
-  expect(messages[0].content).toContain(csvContent);
+  const copyCommand = s3Commands.find((cmd) => cmd instanceof CopyObjectCommand) as CopyObjectCommand;
+  expect(copyCommand.input).toEqual({
+    Bucket: "csv-inbox-bucket",
+    CopySource: "csv-inbox-bucket/csv_inbox/amounts.csv",
+    Key: "csv_processed/amounts.csv",
+  });
+  const deleteCommand = s3Commands.find((cmd) => cmd instanceof DeleteObjectCommand) as DeleteObjectCommand;
+  expect(deleteCommand.input).toEqual({
+    Bucket: "csv-inbox-bucket",
+    Key: "csv_inbox/amounts.csv",
+  });
 
-  expect(s3Commands).toHaveLength(3);
-  expect(s3Commands[0]).toBeInstanceOf(GetObjectCommand);
-  expect((s3Commands[0] as GetObjectCommand).input).toEqual({
-    Bucket: "csv-inbox-bucket",
-    Key: "csv_inbox/2026年 12月.csv",
-  });
-  expect(s3Commands[1]).toBeInstanceOf(CopyObjectCommand);
-  expect((s3Commands[1] as CopyObjectCommand).input).toEqual({
-    Bucket: "csv-inbox-bucket",
-    CopySource: "csv-inbox-bucket/csv_inbox/2026%E5%B9%B4%2012%E6%9C%88.csv",
-    Key: "csv_processed/2026年 12月.csv",
-  });
-  expect(s3Commands[2]).toBeInstanceOf(DeleteObjectCommand);
-  expect((s3Commands[2] as DeleteObjectCommand).input).toEqual({
-    Bucket: "csv-inbox-bucket",
-    Key: "csv_inbox/2026年 12月.csv",
-  });
+  expect(pushedMessages).toHaveLength(1);
+  expect(pushedMessages[0]).toContain("家計簿 CSV「amounts.csv」を取り込みました");
+  expect(pushedMessages[0]).toContain("2026-11-29_amounts");
+  expect(pushedMessages[0]).toContain("obsidian://open?vault=ks-vault&file=household_budget%2F2026-11-29_amounts");
 });
 
-test("runCsvImportWithMcp は Claude API 失敗時に csv_inbox/ から削除しない", async () => {
+test("runCsvImport は同名ノートが既に存在する場合にスキップして LINE 通知し csv_processed/ へ移動する", async () => {
   const s3Commands: unknown[] = [];
   const mockS3 = {
     send: vi.fn(async (command: unknown) => {
@@ -482,47 +508,111 @@ test("runCsvImportWithMcp は Claude API 失敗時に csv_inbox/ から削除し
       if (command instanceof GetObjectCommand) {
         return {
           Body: {
-            transformToString: async () => "金額,内容\n500,コーヒー\n",
+            transformToString: async () => "金額,日付\n-500,2026/12/02\n",
           },
+        };
+      }
+      if (command instanceof ListObjectsV2Command) {
+        return {
+          Contents: [
+            {
+              Key: "household_budget/2026-12-02_amounts.md",
+              LastModified: new Date("2026-12-02T00:00:00Z"),
+            },
+          ],
+          IsTruncated: false,
         };
       }
       return {};
     }),
   };
 
+  const pushedMessages: string[] = [];
+  const res = await runCsvImport({
+    event: {
+      Records: [{ s3: { bucket: { name: "csv-inbox-bucket" }, object: { key: "csv_inbox/amounts.csv" } } }],
+    },
+    settings: csvImportSettingsFromEnv({
+      NOTES_BUCKET_NAME: "notes-vault-bucket",
+      OBSIDIAN_VAULT_NAME: "ks-vault",
+      CSV_INBOX_BUCKET_NAME: "csv-inbox-bucket",
+    }),
+    s3Client: mockS3,
+    lineClient: {
+      push: async (text: string) => {
+        pushedMessages.push(text);
+      },
+    },
+    now: new Date("2026-12-02T00:00:00Z"),
+  });
+
+  expect(res).toEqual({
+    processed: 1,
+    results: [
+      {
+        bucket: "csv-inbox-bucket",
+        sourceKey: "csv_inbox/amounts.csv",
+        processedKey: "csv_processed/amounts.csv",
+        title: "2026-12-02_amounts",
+        noteKey: "household_budget/2026-12-02_amounts.md",
+        skipped: true,
+      },
+    ],
+  });
+  expect(s3Commands.some((cmd) => cmd instanceof PutObjectCommand)).toBe(false);
+  expect(s3Commands.some((cmd) => cmd instanceof CopyObjectCommand)).toBe(true);
+  expect(s3Commands.some((cmd) => cmd instanceof DeleteObjectCommand)).toBe(true);
+  expect(pushedMessages[0]).toContain("スキップしました");
+});
+
+test("runCsvImport は CSV パース失敗時に csv_inbox/ から削除しない", async () => {
+  const s3Commands: unknown[] = [];
+  const mockS3 = {
+    send: vi.fn(async (command: unknown) => {
+      s3Commands.push(command);
+      if (command instanceof GetObjectCommand) {
+        return {
+          Body: {
+            transformToString: async () => '"unclosed quote',
+          },
+        };
+      }
+      if (command instanceof ListObjectsV2Command) {
+        return { Contents: [], IsTruncated: false };
+      }
+      return {};
+    }),
+  };
+
   await expect(
-    runCsvImportWithMcp({
+    runCsvImport({
       event: {
         Records: [{ s3: { bucket: { name: "csv-inbox-bucket" }, object: { key: "csv_inbox/amounts.csv" } } }],
       },
-      settings: csvImportSettingsFromEnv({ CSV_INBOX_BUCKET_NAME: "csv-inbox-bucket" }),
-      credentials: {
-        anthropicApiKey: "sk-ant-test",
-        lineChannelAccessToken: "",
-        lineUserId: "",
-        mcpAuthToken: "mcp-csv-token",
-      },
+      settings: csvImportSettingsFromEnv({
+        NOTES_BUCKET_NAME: "notes-vault-bucket",
+        CSV_INBOX_BUCKET_NAME: "csv-inbox-bucket",
+      }),
       s3Client: mockS3,
-      fetchImpl: async () => new Response(JSON.stringify({ error: { message: "rate limited" } }), { status: 429 }),
-      recordUsage: async () => {},
+      lineClient: { push: vi.fn() },
     }),
-  ).rejects.toThrow(/Claude MCP csv import failed/);
+  ).rejects.toThrow(/引用符が閉じていません/);
 
-  expect(s3Commands).toHaveLength(1);
-  expect(s3Commands[0]).toBeInstanceOf(GetObjectCommand);
+  expect(s3Commands.some((cmd) => cmd instanceof CopyObjectCommand)).toBe(false);
+  expect(s3Commands.some((cmd) => cmd instanceof DeleteObjectCommand)).toBe(false);
 });
 
-test("runCsvImportWithMcp は対象レコードが 0 件のとき S3 も Claude API も呼ばず終了する", async () => {
+test("runCsvImport は対象レコードが 0 件のとき S3 を呼ばず終了する", async () => {
   const sendSpy = vi.fn();
-  const fetchSpy = vi.fn();
-  const res = await runCsvImportWithMcp({
+  const res = await runCsvImport({
     event: { Records: [] },
-    settings: csvImportSettingsFromEnv({ CSV_INBOX_BUCKET_NAME: "csv-inbox-bucket" }),
+    settings: csvImportSettingsFromEnv({
+      NOTES_BUCKET_NAME: "notes-vault-bucket",
+      CSV_INBOX_BUCKET_NAME: "csv-inbox-bucket",
+    }),
     s3Client: { send: sendSpy },
-    fetchImpl: fetchSpy as unknown as typeof fetch,
   });
 
   expect(res).toEqual({ processed: 0, results: [] });
   expect(sendSpy).not.toHaveBeenCalled();
-  expect(fetchSpy).not.toHaveBeenCalled();
 });
