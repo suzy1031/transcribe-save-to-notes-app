@@ -244,23 +244,23 @@ class NotesPipelineStack extends Stack {
     const creditCardBillImport = createBunFunction("CreditCardBillImport", {
       functionName: "credit-card-bill-import",
       entry: path.join(lambdaDir, "credit-card-bill/credit-card-bill-import.ts"),
-      role: claudeLambdaRole,
-      memorySize: 512,
-      timeout: Duration.minutes(5),
+      memorySize: 256,
+      timeout: Duration.seconds(30),
       reservedConcurrentExecutions: 1,
       environment: {
         SECRET_ID: secret.secretArn,
         BEDROCK_REGION: this.region,
-        CLAUDE_MODEL_ID: DEFAULT_CLAUDE_TRANSCRIBE_MODEL_ID,
+        NOTES_BUCKET_NAME: notesBucket.bucketName,
+        OBSIDIAN_VAULT_NAME: DEFAULT_OBSIDIAN_VAULT_NAME,
         OBSIDIAN_CREDIT_CARD_BILL_FOLDER: DEFAULT_OBSIDIAN_CREDIT_CARD_BILL_FOLDER,
         CREDIT_CARD_BILL_INBOX_BUCKET_NAME: creditCardBillInboxBucket.bucketName,
         CREDIT_CARD_BILL_INBOX_FOLDER_NAME: DEFAULT_CREDIT_CARD_BILL_INBOX_FOLDER,
         CREDIT_CARD_BILL_PROCESSED_FOLDER_NAME: DEFAULT_CREDIT_CARD_BILL_PROCESSED_FOLDER,
-        CLAUDE_USAGE_TABLE_NAME: claudeUsage.tableName,
-        ...claudeWifEnv,
       },
     });
 
+    secret.grantRead(creditCardBillImport);
+    notesBucket.grantReadWrite(creditCardBillImport);
     creditCardBillInboxBucket.grantReadWrite(creditCardBillImport);
     creditCardBillInboxBucket.addEventNotification(
       EventType.OBJECT_CREATED,

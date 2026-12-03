@@ -48,7 +48,6 @@ export const IMAGE_MIME_PNG = "image/png";
 
 export const MAX_TRANSCRIPTION_TOKENS = 4096;
 export const MAX_SUMMARY_TOKENS = 4096;
-export const MAX_CREDIT_CARD_BILL_TOKENS = 8192;
 export const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 export const MAX_CSV_UPLOAD_BYTES = 5 * 1024 * 1024;
 export const MAX_PDF_UPLOAD_BYTES = 10 * 1024 * 1024;

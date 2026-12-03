@@ -21,11 +21,30 @@ export interface CreditCardBillImportSettings extends BaseSettings {
   creditCardBillFolder: string;
 }
 
+export interface CreditCardBillItem {
+  date: string;
+  merchant: string;
+  amount: number;
+}
+
+export interface ParsedCreditCardBill {
+  billingMonth: string;
+  billedAmount?: number;
+  usages: CreditCardBillItem[];
+  cancellations: CreditCardBillItem[];
+  usageTotal: number;
+  cancellationTotal: number;
+}
+
 export interface CreditCardBillImportFileResult {
   bucket: string;
   sourceKey: string;
   processedKey: string;
-  responseText: string;
+  billingMonth: string;
+  noteKey: string;
+  usageCount: number;
+  cancellationCount: number;
+  totalAmount: number;
 }
 
 export interface CreditCardBillImportRunResult {

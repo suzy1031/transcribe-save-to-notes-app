@@ -5,24 +5,24 @@ import type {
   CreditCardBillImportRunResult,
   CreditCardBillImportSettings,
 } from "../../interfaces/credit-card-bill.ts";
-import type { S3ClientLike } from "../../interfaces/obsidian.ts";
+import type { LineClient } from "../../interfaces/line.ts";
+import type { ObsidianClient, S3ClientLike } from "../../interfaces/obsidian.ts";
 import type { Credentials } from "../../interfaces/shared.ts";
 import { bunLambdaHandler } from "../../shared/bun-handler.ts";
 import {
   DEFAULT_CREDIT_CARD_BILL_INBOX_FOLDER,
   DEFAULT_CREDIT_CARD_BILL_PROCESSED_FOLDER,
-  DEFAULT_MCP_DOMAIN_NAME,
   DEFAULT_OBSIDIAN_CREDIT_CARD_BILL_FOLDER,
-  MAX_CREDIT_CARD_BILL_TOKENS,
   MAX_PDF_UPLOAD_BYTES,
-  PDF_CONTENT_TYPE,
 } from "../../shared/const.ts";
-import { buildCreditCardBillUserPrompt, CREDIT_CARD_BILL_SYSTEM_PROMPT } from "../../shared/credit-card-bill/prompt.ts";
+import { formatCreditCardBillMarkdown, parseCreditCardBillPdf } from "../../shared/credit-card-bill/parser.ts";
 import { runLogged } from "../../shared/job.ts";
-import { buildMcpServerDefinitions, callClaudeMessages, resolveAnthropicAuth } from "../../shared/llm.ts";
+import { createLineClient } from "../../shared/line/line.ts";
+import { obsidianAppNoteLink } from "../../shared/obsidian/helper.ts";
+import { createObsidianClient } from "../../shared/obsidian/obsidian.ts";
 import { encodeS3CopySource, extractS3EventTargets, type S3EventTarget } from "../../shared/s3-event.ts";
 import { sanitizeErrorMessage } from "../../shared/sanitize-error.ts";
-import { loadCredentials, requireMcpAuthToken, settingsFromEnv } from "../../shared/settings.ts";
+import { loadCredentials, settingsFromEnv } from "../../shared/settings.ts";
 import { tokyoDate } from "../../shared/tokyo-date.ts";
 
 /**
@@ -53,25 +53,50 @@ export function extractCreditCardBillS3Targets(event: unknown, inboxFolderName: 
   return extractS3EventTargets(event, inboxFolderName || DEFAULT_CREDIT_CARD_BILL_INBOX_FOLDER, [".pdf"]);
 }
 
-export async function runCreditCardBillImportWithMcp({
+function buildLineNotificationMessage({
+  billingMonth,
+  usageCount,
+  cancellationCount,
+  totalAmount,
+  appLink,
+}: {
+  billingMonth: string;
+  usageCount: number;
+  cancellationCount: number;
+  totalAmount: number;
+  appLink: string;
+}): string {
+  const countPart =
+    cancellationCount > 0 ? `明細 ${usageCount}件 / キャンセル ${cancellationCount}件` : `明細 ${usageCount}件`;
+  const lines = [
+    `クレジットカード明細 ${billingMonth} を保存しました`,
+    `${countPart} / ご請求金額: ${totalAmount.toLocaleString("en-US")}円`,
+  ];
+  if (appLink) {
+    lines.push(appLink);
+  }
+  return lines.join("\n");
+}
+
+export async function runCreditCardBillImport({
   event,
   settings = creditCardBillImportSettingsFromEnv(),
   credentials,
   s3Client,
-  rootDomain = process.env.MCP_DOMAIN_NAME || DEFAULT_MCP_DOMAIN_NAME,
+  obsidianClient,
+  lineClient,
   now = new Date(),
   fetchImpl = fetch,
-  recordUsage,
   maxPdfBytes = MAX_PDF_UPLOAD_BYTES,
 }: {
   event?: unknown;
   settings?: CreditCardBillImportSettings;
   credentials?: Credentials;
   s3Client?: S3ClientLike;
-  rootDomain?: string;
+  obsidianClient?: ObsidianClient;
+  lineClient?: LineClient;
   now?: Date;
   fetchImpl?: typeof fetch;
-  recordUsage?: Parameters<typeof callClaudeMessages>[0]["recordUsage"];
   maxPdfBytes?: number;
 } = {}): Promise<CreditCardBillImportRunResult> {
   const targets = extractCreditCardBillS3Targets(event, settings.inboxFolderName);
@@ -80,23 +105,37 @@ export async function runCreditCardBillImportWithMcp({
     return { processed: 0, results: [] };
   }
 
-  const creds =
-    credentials ?? (await loadCredentials(settings, new SecretsManagerClient({ region: settings.bedrockRegion })));
-  const mcpAuthToken = requireMcpAuthToken(creds);
   const client = s3Client ?? new S3Client({ region: settings.bedrockRegion });
+  const obsidian =
+    obsidianClient ??
+    createObsidianClient({
+      bucketName: settings.notesBucketName,
+      region: settings.bedrockRegion,
+      s3Client: client,
+    });
+
+  let resolvedLineClient = lineClient;
+  if (!resolvedLineClient) {
+    const creds =
+      credentials ??
+      (settings.secretId
+        ? await loadCredentials(settings, new SecretsManagerClient({ region: settings.bedrockRegion }))
+        : {
+            lineChannelAccessToken: settings.lineChannelAccessToken,
+            lineUserId: settings.lineUserId,
+          });
+    if (creds.lineChannelAccessToken && creds.lineUserId) {
+      resolvedLineClient = createLineClient({
+        channelAccessToken: creds.lineChannelAccessToken,
+        userId: creds.lineUserId,
+        fetchImpl,
+      });
+    }
+  }
+
   const today = tokyoDate(now);
   const cleanProcessed =
     settings.processedFolderName.replace(/^\/+|\/+$/g, "") || DEFAULT_CREDIT_CARD_BILL_PROCESSED_FOLDER;
-  const mcpServers = buildMcpServerDefinitions({
-    domains: ["obsidian", "line"],
-    authToken: mcpAuthToken,
-    rootDomain,
-  });
-  const auth = await resolveAnthropicAuth({
-    apiKey: creds.anthropicApiKey,
-    wif: settings.anthropicWif,
-    fetchImpl,
-  });
 
   const results: CreditCardBillImportFileResult[] = [];
 
@@ -117,41 +156,38 @@ export async function runCreditCardBillImportWithMcp({
       continue;
     }
 
-    const userPrompt = buildCreditCardBillUserPrompt({
-      filename: target.filename,
-      creditCardBillFolder: settings.creditCardBillFolder,
-      today,
-    });
-
-    let responseText: string;
+    let noteKey: string;
+    let billingMonth: string;
+    let usageCount: number;
+    let cancellationCount: number;
+    let totalAmount: number;
     try {
-      responseText = await callClaudeMessages({
-        auth,
-        modelId: settings.claudeModelId,
-        maxTokens: MAX_CREDIT_CARD_BILL_TOKENS,
-        system: CREDIT_CARD_BILL_SYSTEM_PROMPT,
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "document",
-                source: {
-                  type: "base64",
-                  media_type: PDF_CONTENT_TYPE,
-                  data: Buffer.from(bytes).toString("base64"),
-                },
-              },
-              { type: "text", text: userPrompt },
-            ],
-          },
-        ],
-        mcpServers,
-        functionName: "index",
-        errorPrefix: "Claude MCP credit card bill import failed",
-        fetchImpl,
-        ...(recordUsage ? { recordUsage } : {}),
+      const parsed = parseCreditCardBillPdf(bytes, target.filename);
+      const markdown = formatCreditCardBillMarkdown(parsed);
+      noteKey = await obsidian.createNote({
+        folder: settings.creditCardBillFolder,
+        title: parsed.billingMonth,
+        markdown,
+        date: today,
+        tags: ["credit-card-bill"],
       });
+      billingMonth = parsed.billingMonth;
+      usageCount = parsed.usages.length;
+      cancellationCount = parsed.cancellations.length;
+      totalAmount = parsed.billedAmount ?? parsed.usageTotal - parsed.cancellationTotal;
+
+      if (resolvedLineClient) {
+        const appLink = obsidianAppNoteLink(settings.obsidianVaultName, noteKey);
+        await resolvedLineClient.push(
+          buildLineNotificationMessage({
+            billingMonth,
+            usageCount,
+            cancellationCount,
+            totalAmount,
+            appLink,
+          }),
+        );
+      }
     } catch (error) {
       const msg = error instanceof Error ? sanitizeErrorMessage(error.message) : String(error);
       console.error(
@@ -179,7 +215,11 @@ export async function runCreditCardBillImportWithMcp({
       bucket: target.bucket,
       sourceKey: target.key,
       processedKey,
-      responseText,
+      billingMonth,
+      noteKey,
+      usageCount,
+      cancellationCount,
+      totalAmount,
     });
   }
 
@@ -196,7 +236,7 @@ export async function runCreditCardBillImportWithMcp({
  * @returns 実行結果
  */
 export async function handler(event: unknown, _context: unknown): Promise<CreditCardBillImportRunResult> {
-  return runLogged(() => runCreditCardBillImportWithMcp({ event }));
+  return runLogged(() => runCreditCardBillImport({ event }));
 }
 
 export default bunLambdaHandler(handler);
