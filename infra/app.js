@@ -28,6 +28,8 @@ import {
   DEFAULT_AWS_REGION,
   DEFAULT_CLAUDE_TRANSCRIBE_MODEL_ID,
   DEFAULT_CLAUDE_WEEKLY_MODEL_ID,
+  DEFAULT_CREDIT_CARD_BILL_INBOX_FOLDER,
+  DEFAULT_CREDIT_CARD_BILL_PROCESSED_FOLDER,
   DEFAULT_CSV_INBOX_FOLDER,
   DEFAULT_CSV_PROCESSED_FOLDER,
   DEFAULT_KINDLE_BOOK_PREFIX,
@@ -35,6 +37,7 @@ import {
   DEFAULT_KINDLE_PROCESSED_FOLDER,
   DEFAULT_NOTES_INBOX_FOLDER,
   DEFAULT_NOTES_PROCESSED_FOLDER,
+  DEFAULT_OBSIDIAN_CREDIT_CARD_BILL_FOLDER,
   DEFAULT_OBSIDIAN_DAILY_FOLDER,
   DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER,
   DEFAULT_OBSIDIAN_KINDLE_FOLDER,
@@ -151,6 +154,17 @@ class NotesPipelineStack extends Stack {
       description: "S3 bucket name for handwritten notes inbox and processed images",
     });
 
+    const creditCardBillInboxBucket = new Bucket(this, "CreditCardBillInboxBucket", {
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      encryption: BucketEncryption.S3_MANAGED,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    new CfnOutput(this, "CreditCardBillInboxBucketName", {
+      value: creditCardBillInboxBucket.bucketName,
+      description: "S3 bucket name for credit card bill PDF inbox and processed files",
+    });
+
     const claudeUsage = new Table(this, "ClaudeUsage", {
       tableName: "notes-pipeline-claude-usage",
       partitionKey: { name: "pk", type: AttributeType.STRING },
@@ -226,6 +240,36 @@ class NotesPipelineStack extends Stack {
       prefix: `${DEFAULT_CSV_INBOX_FOLDER}/`,
       suffix: ".csv",
     });
+
+    const creditCardBillImport = createBunFunction("CreditCardBillImport", {
+      functionName: "credit-card-bill-import",
+      entry: path.join(lambdaDir, "credit-card-bill/credit-card-bill-import.ts"),
+      memorySize: 256,
+      timeout: Duration.seconds(30),
+      reservedConcurrentExecutions: 1,
+      environment: {
+        SECRET_ID: secret.secretArn,
+        BEDROCK_REGION: this.region,
+        NOTES_BUCKET_NAME: notesBucket.bucketName,
+        OBSIDIAN_VAULT_NAME: DEFAULT_OBSIDIAN_VAULT_NAME,
+        OBSIDIAN_CREDIT_CARD_BILL_FOLDER: DEFAULT_OBSIDIAN_CREDIT_CARD_BILL_FOLDER,
+        CREDIT_CARD_BILL_INBOX_BUCKET_NAME: creditCardBillInboxBucket.bucketName,
+        CREDIT_CARD_BILL_INBOX_FOLDER_NAME: DEFAULT_CREDIT_CARD_BILL_INBOX_FOLDER,
+        CREDIT_CARD_BILL_PROCESSED_FOLDER_NAME: DEFAULT_CREDIT_CARD_BILL_PROCESSED_FOLDER,
+      },
+    });
+
+    secret.grantRead(creditCardBillImport);
+    notesBucket.grantReadWrite(creditCardBillImport);
+    creditCardBillInboxBucket.grantReadWrite(creditCardBillImport);
+    creditCardBillInboxBucket.addEventNotification(
+      EventType.OBJECT_CREATED,
+      new LambdaDestination(creditCardBillImport),
+      {
+        prefix: `${DEFAULT_CREDIT_CARD_BILL_INBOX_FOLDER}/`,
+        suffix: ".pdf",
+      },
+    );
 
     const kindle = createBunFunction("KindleSummarizer", {
       functionName: "craft-kindle-summarizer",
@@ -359,6 +403,23 @@ class NotesPipelineStack extends Stack {
     secret.grantRead(notesUpload);
     notesInboxBucket.grantPut(notesUpload);
 
+    const creditCardBillUpload = createBunFunction("CreditCardBillUpload", {
+      functionName: "credit-card-bill-upload",
+      entry: path.join(lambdaDir, "credit-card-bill/credit-card-bill-upload.ts"),
+      memorySize: 256,
+      timeout: Duration.seconds(30),
+      reservedConcurrentExecutions: 1,
+      environment: {
+        SECRET_ID: secret.secretArn,
+        BEDROCK_REGION: this.region,
+        CREDIT_CARD_BILL_INBOX_BUCKET_NAME: creditCardBillInboxBucket.bucketName,
+        CREDIT_CARD_BILL_INBOX_FOLDER_NAME: DEFAULT_CREDIT_CARD_BILL_INBOX_FOLDER,
+      },
+    });
+
+    secret.grantRead(creditCardBillUpload);
+    creditCardBillInboxBucket.grantPut(creditCardBillUpload);
+
     const mcpRootDomain = process.env.MCP_DOMAIN_NAME || this.node.tryGetContext("mcpDomainName") || "";
     const mcpHostedZoneId = process.env.MCP_HOSTED_ZONE_ID || this.node.tryGetContext("mcpHostedZoneId") || "";
     const mcpCertificateArn = process.env.MCP_CERTIFICATE_ARN || this.node.tryGetContext("mcpCertificateArn") || "";
@@ -469,6 +530,14 @@ class NotesPipelineStack extends Stack {
         subdomainPrefix: "notes-upload",
         fn: notesUpload,
         description: "Notes inbox image upload endpoint URL for iOS Shortcuts (requires Bearer token)",
+      });
+
+      mountMcpApi({
+        idPrefix: "CreditCardBillUpload",
+        apiName: "credit-card-bill-upload-api",
+        subdomainPrefix: "credit-card-upload",
+        fn: creditCardBillUpload,
+        description: "Credit card bill PDF upload endpoint URL for iOS Shortcuts (requires Bearer token)",
       });
     }
 

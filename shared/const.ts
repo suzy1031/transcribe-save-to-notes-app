@@ -11,6 +11,7 @@ export const DEFAULT_OBSIDIAN_DAILY_FOLDER = "00_daily_notes";
 export const DEFAULT_OBSIDIAN_SUMMARY_FOLDER = "daily_note_summaries";
 export const DEFAULT_OBSIDIAN_KINDLE_FOLDER = "kindle";
 export const DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER = "household_budget";
+export const DEFAULT_OBSIDIAN_CREDIT_CARD_BILL_FOLDER = "credit_card_bill";
 
 export const DEFAULT_KINDLE_DRIVE_PARENT = "kindle";
 export const DEFAULT_KINDLE_BOOK_PREFIX = "kindle_";
@@ -18,6 +19,9 @@ export const DEFAULT_KINDLE_PROCESSED_FOLDER = "processed";
 
 export const DEFAULT_CSV_INBOX_FOLDER = "csv_inbox";
 export const DEFAULT_CSV_PROCESSED_FOLDER = "csv_processed";
+
+export const DEFAULT_CREDIT_CARD_BILL_INBOX_FOLDER = "credit_card_bill_inbox";
+export const DEFAULT_CREDIT_CARD_BILL_PROCESSED_FOLDER = "credit_card_bill_processed";
 
 export const ALL_NOTES_SINCE = "1970-01-01";
 export const MIN_REMAINING_MS = 60_000;
@@ -46,7 +50,9 @@ export const MAX_TRANSCRIPTION_TOKENS = 4096;
 export const MAX_SUMMARY_TOKENS = 4096;
 export const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 export const MAX_CSV_UPLOAD_BYTES = 5 * 1024 * 1024;
+export const MAX_PDF_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const CSV_CONTENT_TYPE = "text/csv; charset=utf-8";
+export const PDF_CONTENT_TYPE = "application/pdf";
 
 /** Per-request timeout for Craft, LINE, Anthropic, and Google Drive HTTP calls. */
 export const EXTERNAL_API_FETCH_TIMEOUT_MS = 30_000;
