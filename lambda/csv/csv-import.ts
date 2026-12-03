@@ -1,20 +1,29 @@
 import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import type { CsvImportSettings } from "../../interfaces/csv.ts";
-import type { S3ClientLike } from "../../interfaces/obsidian.ts";
+import type { LineClient } from "../../interfaces/line.ts";
+import type { ObsidianClient, S3ClientLike } from "../../interfaces/obsidian.ts";
 import type { Credentials } from "../../interfaces/shared.ts";
 import { bunLambdaHandler } from "../../shared/bun-handler.ts";
 import {
   ALL_NOTES_SINCE,
-  DEFAULT_CLAUDE_WEEKLY_MODEL_ID,
   DEFAULT_CSV_INBOX_FOLDER,
   DEFAULT_CSV_PROCESSED_FOLDER,
-  DEFAULT_MCP_DOMAIN_NAME,
   DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER,
-  MAX_SUMMARY_TOKENS,
 } from "../../shared/const.ts";
+import {
+  appendCashTotalRow,
+  appendDebitTotalRow,
+  appendTotalRow,
+  parseCsv,
+  parseMarkdownTable,
+  rowsToMarkdownTable,
+} from "../../shared/csv/csv.ts";
+import { rowsWithCumulative } from "../../shared/csv/helper.ts";
 import { runLogged } from "../../shared/job.ts";
-import { buildMcpServerDefinitions, callClaudeMessages } from "../../shared/llm.ts";
+import { createLineClient } from "../../shared/line/line.ts";
+import { obsidianAppNoteLink } from "../../shared/obsidian/helper.ts";
+import { createObsidianClient } from "../../shared/obsidian/obsidian.ts";
 import {
   decodeS3ObjectKey,
   encodeS3CopySource,
@@ -22,7 +31,7 @@ import {
   type S3EventTarget,
 } from "../../shared/s3-event.ts";
 import { sanitizeErrorMessage } from "../../shared/sanitize-error.ts";
-import { loadCredentials, requireMcpAuthToken, settingsFromEnv } from "../../shared/settings.ts";
+import { loadCredentials, settingsFromEnv } from "../../shared/settings.ts";
 import { tokyoDate } from "../../shared/tokyo-date.ts";
 
 export { decodeS3ObjectKey, encodeS3CopySource };
@@ -32,7 +41,10 @@ export interface CsvImportFileResult {
   bucket: string;
   sourceKey: string;
   processedKey: string;
-  responseText: string;
+  title: string;
+  noteKey: string;
+  skipped: boolean;
+  rowCount?: number;
 }
 
 export interface CsvImportRunResult {
@@ -65,24 +77,54 @@ export function extractCsvS3Targets(event: unknown, inboxFolderName: string): Cs
   return extractS3EventTargets(event, inboxFolderName || DEFAULT_CSV_INBOX_FOLDER, [".csv"]);
 }
 
-export async function runCsvImportWithMcp({
+function buildSuccessNotification({
+  filename,
+  title,
+  rowCount,
+  appLink,
+}: {
+  filename: string;
+  title: string;
+  rowCount: number;
+  appLink: string;
+}): string {
+  const lines = [`家計簿 CSV「${filename}」を取り込みました`, `ノート: ${title}（${rowCount}行）`];
+  if (appLink) lines.push(appLink);
+  return lines.join("\n");
+}
+
+function buildSkippedNotification({
+  filename,
+  title,
+  appLink,
+}: {
+  filename: string;
+  title: string;
+  appLink: string;
+}): string {
+  const lines = [`家計簿 CSV「${filename}」は同名ノート（${title}）が既に存在するためスキップしました`];
+  if (appLink) lines.push(appLink);
+  return lines.join("\n");
+}
+
+export async function runCsvImport({
   event,
   settings = csvImportSettingsFromEnv(),
   credentials,
   s3Client,
-  rootDomain = process.env.MCP_DOMAIN_NAME || DEFAULT_MCP_DOMAIN_NAME,
+  obsidianClient,
+  lineClient,
   now = new Date(),
   fetchImpl = fetch,
-  recordUsage,
 }: {
   event?: unknown;
   settings?: CsvImportSettings;
   credentials?: Credentials;
   s3Client?: S3ClientLike;
-  rootDomain?: string;
+  obsidianClient?: ObsidianClient;
+  lineClient?: LineClient;
   now?: Date;
   fetchImpl?: typeof fetch;
-  recordUsage?: Parameters<typeof callClaudeMessages>[0]["recordUsage"];
 } = {}): Promise<CsvImportRunResult> {
   const targets = extractCsvS3Targets(event, settings.inboxFolderName);
   if (targets.length === 0) {
@@ -90,18 +132,36 @@ export async function runCsvImportWithMcp({
     return { processed: 0, results: [] };
   }
 
-  const creds =
-    credentials ?? (await loadCredentials(settings, new SecretsManagerClient({ region: settings.bedrockRegion })));
-  const mcpAuthToken = requireMcpAuthToken(creds);
   const client = s3Client ?? new S3Client({ region: settings.bedrockRegion });
+  const obsidian =
+    obsidianClient ??
+    createObsidianClient({
+      bucketName: settings.notesBucketName,
+      region: settings.bedrockRegion,
+      s3Client: client,
+    });
+
+  let resolvedLineClient = lineClient;
+  if (!resolvedLineClient) {
+    const creds =
+      credentials ??
+      (settings.secretId
+        ? await loadCredentials(settings, new SecretsManagerClient({ region: settings.bedrockRegion }))
+        : {
+            lineChannelAccessToken: settings.lineChannelAccessToken,
+            lineUserId: settings.lineUserId,
+          });
+    if (creds.lineChannelAccessToken && creds.lineUserId) {
+      resolvedLineClient = createLineClient({
+        channelAccessToken: creds.lineChannelAccessToken,
+        userId: creds.lineUserId,
+        fetchImpl,
+      });
+    }
+  }
+
   const today = tokyoDate(now);
   const cleanProcessed = settings.processedFolderName.replace(/^\/+|\/+$/g, "") || DEFAULT_CSV_PROCESSED_FOLDER;
-  const mcpServers = buildMcpServerDefinitions({
-    domains: ["csv", "obsidian", "line"],
-    authToken: mcpAuthToken,
-    rootDomain,
-  });
-
   const results: CsvImportFileResult[] = [];
 
   for (const target of targets) {
@@ -119,36 +179,67 @@ export async function runCsvImportWithMcp({
 
     const baseName = target.filename.replace(/\.csv$/i, "");
     const expectedTitle = `${today}_${baseName}`;
-    const userPrompt = [
-      `今日は ${today} です。S3 から取得した家計簿 CSV ファイル「${target.filename}」を取り込んで Obsidian の "${settings.householdBudgetFolder}" フォルダへ保存し、LINE 通知してください。`,
-      `1. obsidian_list_notes（folder="${settings.householdBudgetFolder}", createdDateGte="${ALL_NOTES_SINCE}"）で既存ノート一覧を取得してください。`,
-      `2. タイトル "${expectedTitle}" の同名ノートが既にあればスキップし、その旨を line_send_notification で通知して終了してください。`,
-      `3. 同名ノートが無い場合、月次累計計算に必要な同月の過去ノートがあれば obsidian_read_note で読み取り、household_format_csv_to_markdown で Markdown テーブルを生成してください。`,
-      `4. 生成した Markdown を obsidian_create_note（folder="${settings.householdBudgetFolder}", title="${expectedTitle}", date="${today}", tags=["household-budget"]）で保存してください。`,
-      `5. 結果と appLink を line_send_notification で送信してください。`,
-      "",
-      "--- CSV ファイル名 ---",
-      target.filename,
-      "--- CSV 内容 (UTF-8) ---",
-      csvText,
-    ].join("\n");
 
-    let responseText: string;
+    let noteKey: string;
+    let skipped = false;
+    let rowCount: number | undefined;
     try {
-      responseText = await callClaudeMessages({
-        apiKey: creds.anthropicApiKey,
-        wif: settings.anthropicWif,
-        modelId: process.env.CLAUDE_MODEL_ID || DEFAULT_CLAUDE_WEEKLY_MODEL_ID,
-        maxTokens: MAX_SUMMARY_TOKENS,
-        system:
-          "あなたは家計簿 CSV 取り込みの実行担当です。指示された手順どおりに MCP ツールを呼び出して処理してください。",
-        messages: [{ role: "user", content: userPrompt }],
-        mcpServers,
-        functionName: "index",
-        errorPrefix: "Claude MCP csv import failed",
-        fetchImpl,
-        ...(recordUsage ? { recordUsage } : {}),
+      const existingNotes = await obsidian.listNotes({
+        folder: settings.householdBudgetFolder,
+        createdDateGte: ALL_NOTES_SINCE,
       });
+      const existing = existingNotes.find((note) => note.title === expectedTitle);
+
+      if (existing) {
+        skipped = true;
+        noteKey = existing.key;
+        if (resolvedLineClient) {
+          const appLink = obsidianAppNoteLink(settings.obsidianVaultName, noteKey);
+          await resolvedLineClient.push(
+            buildSkippedNotification({
+              filename: target.filename,
+              title: expectedTitle,
+              appLink,
+            }),
+          );
+        }
+      } else {
+        const parsed = parseCsv(csvText);
+        const weekly = appendCashTotalRow(appendDebitTotalRow(appendTotalRow(parsed)));
+        const noteByTitle = new Map(existingNotes.map((note) => [note.title, note]));
+        const rows = await rowsWithCumulative(
+          weekly,
+          expectedTitle,
+          existingNotes.map((note) => note.title),
+          async (noteTitle) => {
+            const note = noteByTitle.get(noteTitle);
+            if (!note) return [];
+            const md = await obsidian.readMarkdown(note.key);
+            return parseMarkdownTable(md);
+          },
+        );
+        const markdown = rowsToMarkdownTable(rows);
+        noteKey = await obsidian.createNote({
+          folder: settings.householdBudgetFolder,
+          title: expectedTitle,
+          markdown,
+          date: today,
+          tags: ["household-budget"],
+        });
+        rowCount = rows.length;
+
+        if (resolvedLineClient) {
+          const appLink = obsidianAppNoteLink(settings.obsidianVaultName, noteKey);
+          await resolvedLineClient.push(
+            buildSuccessNotification({
+              filename: target.filename,
+              title: expectedTitle,
+              rowCount,
+              appLink,
+            }),
+          );
+        }
+      }
     } catch (error) {
       const msg = error instanceof Error ? sanitizeErrorMessage(error.message) : String(error);
       console.error(`CSV 取り込み失敗（${target.key} は ${settings.inboxFolderName}/ に保持）: ${msg}`);
@@ -174,7 +265,10 @@ export async function runCsvImportWithMcp({
       bucket: target.bucket,
       sourceKey: target.key,
       processedKey,
-      responseText,
+      title: expectedTitle,
+      noteKey,
+      skipped,
+      ...(rowCount !== undefined ? { rowCount } : {}),
     });
   }
 
@@ -191,7 +285,7 @@ export async function runCsvImportWithMcp({
  * @returns 実行結果
  */
 export async function handler(event: unknown, _context: unknown): Promise<CsvImportRunResult> {
-  return runLogged(() => runCsvImportWithMcp({ event }));
+  return runLogged(() => runCsvImport({ event }));
 }
 
 export default bunLambdaHandler(handler);

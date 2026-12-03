@@ -27,7 +27,6 @@ import { Secret } from "aws-cdk-lib/aws-secretsmanager";
 import {
   DEFAULT_AWS_REGION,
   DEFAULT_CLAUDE_TRANSCRIBE_MODEL_ID,
-  DEFAULT_CLAUDE_WEEKLY_MODEL_ID,
   DEFAULT_CREDIT_CARD_BILL_INBOX_FOLDER,
   DEFAULT_CREDIT_CARD_BILL_PROCESSED_FOLDER,
   DEFAULT_CSV_INBOX_FOLDER,
@@ -218,23 +217,23 @@ class NotesPipelineStack extends Stack {
     const csvImport = createBunFunction("CsvImport", {
       functionName: "csv-spreadsheet-import",
       entry: path.join(lambdaDir, "csv/csv-import.ts"),
-      role: claudeLambdaRole,
-      memorySize: 512,
-      timeout: Duration.minutes(3),
+      memorySize: 256,
+      timeout: Duration.seconds(30),
       reservedConcurrentExecutions: 1,
       environment: {
         SECRET_ID: secret.secretArn,
         BEDROCK_REGION: this.region,
-        CLAUDE_MODEL_ID: DEFAULT_CLAUDE_WEEKLY_MODEL_ID,
+        NOTES_BUCKET_NAME: notesBucket.bucketName,
+        OBSIDIAN_VAULT_NAME: DEFAULT_OBSIDIAN_VAULT_NAME,
         OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER: DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER,
         CSV_INBOX_BUCKET_NAME: csvInboxBucket.bucketName,
         CSV_INBOX_FOLDER_NAME: DEFAULT_CSV_INBOX_FOLDER,
         CSV_PROCESSED_FOLDER_NAME: DEFAULT_CSV_PROCESSED_FOLDER,
-        CLAUDE_USAGE_TABLE_NAME: claudeUsage.tableName,
-        ...claudeWifEnv,
       },
     });
 
+    secret.grantRead(csvImport);
+    notesBucket.grantReadWrite(csvImport);
     csvInboxBucket.grantReadWrite(csvImport);
     csvInboxBucket.addEventNotification(EventType.OBJECT_CREATED, new LambdaDestination(csvImport), {
       prefix: `${DEFAULT_CSV_INBOX_FOLDER}/`,
