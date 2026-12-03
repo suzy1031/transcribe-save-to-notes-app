@@ -55,12 +55,11 @@ export interface ClaudeMcpToolset {
   configs?: Record<string, { enabled?: boolean; defer_loading?: boolean }>;
 }
 
-export type McpDomainName = "obsidian" | "drive" | "csv" | "line" | "usage";
+export type McpDomainName = "obsidian" | "drive" | "line" | "usage";
 
 const MCP_SERVER_NAMES: Record<McpDomainName, string> = {
   obsidian: "obsidian-s3",
   drive: "google-drive",
-  csv: "household-csv",
   line: "line-notification",
   usage: "claude-usage",
 };

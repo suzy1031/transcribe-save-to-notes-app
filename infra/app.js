@@ -324,20 +324,6 @@ class NotesPipelineStack extends Stack {
 
     secret.grantRead(driveMcp);
 
-    const csvMcp = createBunFunction("CsvMcp", {
-      functionName: "household-csv-mcp",
-      entry: path.join(mcpDir, "csv/index.ts"),
-      memorySize: 256,
-      timeout: Duration.seconds(30),
-      reservedConcurrentExecutions: 1,
-      environment: {
-        SECRET_ID: secret.secretArn,
-        BEDROCK_REGION: this.region,
-      },
-    });
-
-    secret.grantRead(csvMcp);
-
     const lineMcp = createBunFunction("LineMcp", {
       functionName: "line-notification-mcp",
       entry: path.join(mcpDir, "line/index.ts"),
@@ -489,14 +475,6 @@ class NotesPipelineStack extends Stack {
         subdomainPrefix: "drive",
         fn: driveMcp,
         description: "Remote MCP endpoint URL for Google Drive (requires Bearer token)",
-      });
-
-      mountMcpApi({
-        idPrefix: "CsvMcp",
-        apiName: "household-csv-mcp-api",
-        subdomainPrefix: "csv",
-        fn: csvMcp,
-        description: "Remote MCP endpoint URL for Household CSV formatting (requires Bearer token)",
       });
 
       mountMcpApi({
