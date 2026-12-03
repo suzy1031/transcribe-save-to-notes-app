@@ -26,12 +26,6 @@ iOS ショートカット等から専用 S3 バケットへアップロードさ
 | Tool | `drive_download_file` | 指定した `fileId` のファイル内容を `base64`（画像等）または `utf8`（CSV 等）でダウンロード |
 | Tool | `drive_mark_as_processed` | 処理済みファイルを移動先フォルダへ移動し、任意で `appProperties` に保存先ノートキーを記録 |
 
-### 家計簿 CSV (`household-csv-mcp`)
-
-| 種別 | 名前 | 概要 |
-| :--- | :--- | :--- |
-| Tool | `household_format_csv_to_markdown` | 家計簿 CSV 文字列と同月の過去ノートから、週次合計・デビット合計・現金合計・月次累計付きの Markdown テーブルを生成 |
-
 ### LINE 通知 (`line-notification-mcp`)
 
 | 種別 | 名前 | 概要 |
