@@ -1,11 +1,12 @@
 import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import type { NotesInboxSettings, ProcessInboxSummary } from "../../interfaces/inbox.ts";
-import type { S3ClientLike } from "../../interfaces/obsidian.ts";
+import type { LineClient } from "../../interfaces/line.ts";
+import type { ObsidianClient, S3ClientLike } from "../../interfaces/obsidian.ts";
 import type { Credentials, LambdaContextLike } from "../../interfaces/shared.ts";
 import { bunLambdaHandler } from "../../shared/bun-handler.ts";
 import {
-  DEFAULT_MCP_DOMAIN_NAME,
+  ALL_NOTES_SINCE,
   DEFAULT_NOTES_INBOX_FOLDER,
   DEFAULT_NOTES_PROCESSED_FOLDER,
   IMAGE_MIME_JPEG,
@@ -16,16 +17,16 @@ import {
   TRANSCRIBE_USER_PROMPT,
 } from "../../shared/const.ts";
 import { runLogged } from "../../shared/job.ts";
-import {
-  buildMcpServerDefinitions,
-  callClaudeMessages,
-  imageMediaType,
-  resolveAnthropicAuth,
-} from "../../shared/llm.ts";
+import { createLineClient } from "../../shared/line/line.ts";
+import { callClaudeMessages, imageMediaType, resolveAnthropicAuth } from "../../shared/llm.ts";
+import { obsidianAppNoteLink } from "../../shared/obsidian/helper.ts";
+import { createObsidianClient } from "../../shared/obsidian/obsidian.ts";
 import { encodeS3CopySource, extractS3EventTargets, type S3EventTarget } from "../../shared/s3-event.ts";
 import { sanitizeErrorMessage } from "../../shared/sanitize-error.ts";
-import { loadCredentials, requireMcpAuthToken, settingsFromEnv } from "../../shared/settings.ts";
-import { SYSTEM_PROMPT } from "../../shared/transcribe/prompt.ts";
+import { loadCredentials, settingsFromEnv } from "../../shared/settings.ts";
+import { tokyoDate } from "../../shared/tokyo-date.ts";
+import { parseTranscriptionOutput, SYSTEM_PROMPT } from "../../shared/transcribe/prompt.ts";
+import { classifyHandwrittenNoteWithJev, decideHandwrittenNoteRoute } from "../../shared/transcribe/routing.ts";
 
 const SUPPORTED_NOTE_IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png"] as const;
 
@@ -67,15 +68,56 @@ function inferImageMimeType(filename: string, contentType?: string): string {
   return normalizedContentType;
 }
 
+async function resolveUniqueNoteTitle(
+  obsidian: ObsidianClient,
+  folder: string,
+  baseTitle: string,
+  date: string,
+): Promise<string> {
+  const existingNotes = await obsidian.listNotes({
+    folder,
+    createdDateGte: ALL_NOTES_SINCE,
+  });
+  const titles = new Set(existingNotes.map((note) => note.title));
+  if (!titles.has(baseTitle)) return baseTitle;
+
+  const datedTitle = `${baseTitle}_${date}`;
+  if (!titles.has(datedTitle)) return datedTitle;
+
+  let suffix = 2;
+  while (titles.has(`${datedTitle}_${suffix}`)) {
+    suffix += 1;
+  }
+  return `${datedTitle}_${suffix}`;
+}
+
+function buildLineNotification({
+  folder,
+  title,
+  reason,
+  appLink,
+}: {
+  folder: string;
+  title: string;
+  reason: string;
+  appLink: string;
+}): string {
+  const lines = ["手書きノートを保存しました", `保存先: ${folder}/${title}`, `判定: ${reason}`];
+  if (appLink) lines.push(appLink);
+  return lines.join("\n");
+}
+
 export async function runInboxWithMcp({
   event,
   context,
   settings = notesInboxSettingsFromEnv(),
   credentials,
   s3Client,
-  rootDomain = process.env.MCP_DOMAIN_NAME || DEFAULT_MCP_DOMAIN_NAME,
+  obsidianClient,
+  lineClient,
   fetchImpl = fetch,
   recordUsage,
+  now = new Date(),
   maxImageBytes = MAX_IMAGE_BYTES,
 }: {
   event?: unknown;
@@ -83,9 +125,11 @@ export async function runInboxWithMcp({
   settings?: NotesInboxSettings;
   credentials?: Credentials;
   s3Client?: S3ClientLike;
-  rootDomain?: string;
+  obsidianClient?: ObsidianClient;
+  lineClient?: LineClient;
   fetchImpl?: typeof fetch;
   recordUsage?: Parameters<typeof callClaudeMessages>[0]["recordUsage"];
+  now?: Date;
   maxImageBytes?: number;
 }): Promise<ProcessInboxSummary> {
   const summary: ProcessInboxSummary = { processed: 0, failed: 0, skipped: 0, deferred: 0 };
@@ -97,15 +141,28 @@ export async function runInboxWithMcp({
 
   const creds =
     credentials ?? (await loadCredentials(settings, new SecretsManagerClient({ region: settings.bedrockRegion })));
-  const mcpAuthToken = requireMcpAuthToken(creds);
   const client = s3Client ?? new S3Client({ region: settings.bedrockRegion });
-  const cleanProcessed = settings.processedFolderName.replace(/^\/+|\/+$/g, "") || DEFAULT_NOTES_PROCESSED_FOLDER;
+  const obsidian =
+    obsidianClient ??
+    createObsidianClient({
+      bucketName: settings.notesBucketName,
+      region: settings.bedrockRegion,
+      s3Client: client,
+    });
+  const resolvedLineClient =
+    lineClient ??
+    (creds.lineChannelAccessToken && creds.lineUserId
+      ? createLineClient({
+          channelAccessToken: creds.lineChannelAccessToken,
+          userId: creds.lineUserId,
+          fetchImpl,
+        })
+      : undefined);
 
-  const mcpServers = buildMcpServerDefinitions({
-    domains: ["obsidian", "line"],
-    authToken: mcpAuthToken,
-    rootDomain,
-  });
+  const typesafeApiKey = (creds.typesafeApiKey || settings.typesafeApiKey || "").trim();
+  const cleanProcessed = settings.processedFolderName.replace(/^\/+|\/+$/g, "") || DEFAULT_NOTES_PROCESSED_FOLDER;
+  const today = tokyoDate(now);
+
   const auth = await resolveAnthropicAuth({
     apiKey: creds.anthropicApiKey,
     wif: settings.anthropicWif,
@@ -139,14 +196,7 @@ export async function runInboxWithMcp({
       }
 
       const mediaType = imageMediaType(inferImageMimeType(target.filename, getOutput?.ContentType));
-      const instruction = [
-        TRANSCRIBE_USER_PROMPT,
-        `対象ファイル: "${target.filename}"`,
-        `1. 画像を文字起こしし、obsidian_save_or_append_note（folder="${settings.obsidianDailyFolder}", tags=["daily"]）で保存して key と appLink を取得してください。`,
-        `2. line_send_notification でタイトルと appLink を改行区切りで LINE 通知してください。`,
-      ].join("\n");
-
-      await callClaudeMessages({
+      const transcribedText = await callClaudeMessages({
         auth,
         modelId: settings.claudeModelId,
         maxTokens: MAX_TRANSCRIPTION_TOKENS,
@@ -163,16 +213,69 @@ export async function runInboxWithMcp({
                   data: Buffer.from(bytes).toString("base64"),
                 },
               },
-              { type: "text", text: instruction },
+              { type: "text", text: `${TRANSCRIBE_USER_PROMPT}\n対象ファイル: "${target.filename}"` },
             ],
           },
         ],
-        mcpServers,
         functionName: "index",
-        errorPrefix: "Claude MCP inbox transcription failed",
+        errorPrefix: "Claude inbox transcription failed",
         fetchImpl,
         ...(recordUsage ? { recordUsage } : {}),
       });
+
+      const transcribed = parseTranscriptionOutput(transcribedText, today);
+      const jevResult = await classifyHandwrittenNoteWithJev({
+        apiKey: typesafeApiKey,
+        title: transcribed.topicTitle,
+        body: transcribed.markdown,
+        sourceFolder: settings.inboxFolderName,
+        model: settings.typesafeModel,
+        fetchImpl,
+      });
+      const route = decideHandwrittenNoteRoute({
+        noulProbability: jevResult.noulProbability,
+        choiceLabel: jevResult.choiceLabel,
+        choiceProbabilities: jevResult.choiceProbabilities,
+        topicTitle: transcribed.topicTitle,
+        date: transcribed.date,
+        dailyFolder: settings.obsidianDailyFolder,
+        inboxFolder: settings.obsidianInboxFolder,
+      });
+
+      console.info(`Jev 振り分け判定 ${target.filename} -> ${route.folder}/ (${route.saveMode}) | ${route.reason}`);
+
+      let finalTitle = route.title;
+      let noteKey: string;
+      if (route.saveMode === "append") {
+        noteKey = await obsidian.saveOrAppendNote({
+          folder: route.folder,
+          title: finalTitle,
+          markdown: transcribed.markdown,
+          date: transcribed.date,
+          tags: route.tags,
+        });
+      } else {
+        finalTitle = await resolveUniqueNoteTitle(obsidian, route.folder, route.title, transcribed.date);
+        noteKey = await obsidian.createNote({
+          folder: route.folder,
+          title: finalTitle,
+          markdown: transcribed.markdown,
+          date: transcribed.date,
+          tags: route.tags,
+        });
+      }
+
+      if (resolvedLineClient) {
+        const appLink = obsidianAppNoteLink(settings.obsidianVaultName, noteKey);
+        await resolvedLineClient.push(
+          buildLineNotification({
+            folder: route.folder,
+            title: finalTitle,
+            reason: route.reason,
+            appLink,
+          }),
+        );
+      }
 
       const processedKey = `${cleanProcessed}/${target.filename}`;
       await client.send(
@@ -191,7 +294,7 @@ export async function runInboxWithMcp({
       summary.processed += 1;
     } catch (error) {
       summary.failed += 1;
-      console.error(`MCP文字起こし失敗 ${target.filename}: ${sanitizeErrorMessage((error as Error).message)}`);
+      console.error(`手書き文字起こし処理失敗 ${target.filename}: ${sanitizeErrorMessage((error as Error).message)}`);
     }
   }
   return summary;

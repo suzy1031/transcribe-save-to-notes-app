@@ -7,8 +7,10 @@ import {
   DEFAULT_BEDROCK_MODEL_ID,
   DEFAULT_CLAUDE_TRANSCRIBE_MODEL_ID,
   DEFAULT_OBSIDIAN_DAILY_FOLDER,
+  DEFAULT_OBSIDIAN_INBOX_FOLDER,
   DEFAULT_OBSIDIAN_VAULT_NAME,
   DEFAULT_TRANSCRIPTION_PROVIDER,
+  DEFAULT_TYPESAFE_MODEL,
 } from "./const.ts";
 
 function wifConfigFromEnv(env: NodeJS.ProcessEnv): AnthropicWifConfig | undefined {
@@ -35,9 +37,12 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): BaseSetti
     notesBucketName: env.NOTES_BUCKET_NAME ?? "",
     obsidianVaultName: env.OBSIDIAN_VAULT_NAME || DEFAULT_OBSIDIAN_VAULT_NAME,
     obsidianDailyFolder: env.OBSIDIAN_DAILY_FOLDER || DEFAULT_OBSIDIAN_DAILY_FOLDER,
+    obsidianInboxFolder: env.OBSIDIAN_INBOX_FOLDER || DEFAULT_OBSIDIAN_INBOX_FOLDER,
     anthropicApiKey: env.ANTHROPIC_API_KEY ?? "",
     ...(anthropicWif ? { anthropicWif } : {}),
     claudeModelId: env.CLAUDE_MODEL_ID || DEFAULT_CLAUDE_TRANSCRIBE_MODEL_ID,
+    typesafeApiKey: env.TYPESAFE_API_KEY ?? "",
+    typesafeModel: env.TYPESAFE_MODEL || DEFAULT_TYPESAFE_MODEL,
     transcriptionProvider: env.TRANSCRIPTION_PROVIDER || DEFAULT_TRANSCRIPTION_PROVIDER,
     googleServiceAccountJson: env.GOOGLE_SERVICE_ACCOUNT_JSON ?? "",
     lineChannelAccessToken: env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
@@ -54,6 +59,7 @@ export async function loadCredentials(settings: BaseSettings, secretsClient: Sec
       lineChannelAccessToken?: string;
       lineUserId?: string;
       mcpAuthToken?: string;
+      typesafeApiKey?: string;
     };
     return {
       serviceAccount: parsed.googleServiceAccount,
@@ -61,6 +67,7 @@ export async function loadCredentials(settings: BaseSettings, secretsClient: Sec
       lineChannelAccessToken: parsed.lineChannelAccessToken ?? "",
       lineUserId: parsed.lineUserId ?? "",
       mcpAuthToken: parsed.mcpAuthToken ?? "",
+      typesafeApiKey: parsed.typesafeApiKey ?? "",
     };
   }
   if (!settings.googleServiceAccountJson) {
@@ -75,6 +82,7 @@ export async function loadCredentials(settings: BaseSettings, secretsClient: Sec
     lineChannelAccessToken: settings.lineChannelAccessToken ?? "",
     lineUserId: settings.lineUserId ?? "",
     mcpAuthToken: process.env.MCP_AUTH_TOKEN ?? "",
+    typesafeApiKey: settings.typesafeApiKey ?? "",
   };
 }
 

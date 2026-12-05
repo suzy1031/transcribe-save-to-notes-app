@@ -1,22 +1,37 @@
-import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import {
+  CopyObjectCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+} from "@aws-sdk/client-s3";
 import { expect, test, vi } from "vitest";
-import { IMAGE_MIME_JPEG, IMAGE_MIME_PNG } from "../../shared/const.ts";
+import { CLAUDE_API_URL, IMAGE_MIME_JPEG, IMAGE_MIME_PNG, TYPESAFE_SYSTEM_ONE_URL } from "../../shared/const.ts";
 import { extractNotesS3Targets, notesInboxSettingsFromEnv, runInboxWithMcp } from "./index.ts";
 
 const baseSettings = notesInboxSettingsFromEnv({
   CLAUDE_MODEL_ID: "claude-sonnet-5-5",
+  NOTES_BUCKET_NAME: "notes-vault-bucket",
+  OBSIDIAN_VAULT_NAME: "ks-vault",
   OBSIDIAN_DAILY_FOLDER: "00_daily_notes",
+  OBSIDIAN_INBOX_FOLDER: "01_inbox",
   NOTES_INBOX_BUCKET_NAME: "notes-inbox-bucket",
 });
 
 const baseCredentials = {
   anthropicApiKey: "sk-ant-test",
-  lineChannelAccessToken: "",
-  lineUserId: "",
-  mcpAuthToken: "mcp-inbox-token",
+  lineChannelAccessToken: "line-token",
+  lineUserId: "line-user",
+  typesafeApiKey: "ts-api-key",
 };
 
-function makeFakeS3(bytesByKey: Record<string, { bytes: Uint8Array; contentType?: string }> = {}) {
+function makeFakeS3({
+  bytesByKey = {},
+  vaultNotesByPrefix = {},
+}: {
+  bytesByKey?: Record<string, { bytes: Uint8Array; contentType?: string }>;
+  vaultNotesByPrefix?: Record<string, string[]>;
+} = {}) {
   const commands: unknown[] = [];
   return {
     commands,
@@ -24,6 +39,11 @@ function makeFakeS3(bytesByKey: Record<string, { bytes: Uint8Array; contentType?
       send: vi.fn(async (command: unknown) => {
         commands.push(command);
         if (command instanceof GetObjectCommand) {
+          if (command.input.Bucket === "notes-vault-bucket") {
+            const err = new Error("NoSuchKey") as Error & { name: string };
+            err.name = "NoSuchKey";
+            throw err;
+          }
           const entry = bytesByKey[command.input.Key ?? ""] ?? {
             bytes: Buffer.from("png-bytes"),
             contentType: IMAGE_MIME_PNG,
@@ -33,6 +53,14 @@ function makeFakeS3(bytesByKey: Record<string, { bytes: Uint8Array; contentType?
             Body: {
               transformToByteArray: async () => entry.bytes,
             },
+          };
+        }
+        if (command instanceof ListObjectsV2Command) {
+          const prefix = command.input.Prefix ?? "";
+          const keys = vaultNotesByPrefix[prefix] ?? [];
+          return {
+            Contents: keys.map((Key) => ({ Key, LastModified: new Date("2026-12-05T00:00:00Z") })),
+            IsTruncated: false,
           };
         }
         return {};
@@ -82,14 +110,16 @@ test("runInboxWithMcp は対象レコードがないとき S3 も Claude API も
   expect(called).toBe(0);
 });
 
-test("runInboxWithMcp は obsidian / line の mcp_servers で文字起こし後に notes_processed/ へ移動する", async () => {
+test("runInboxWithMcp は daily 判定時に 00_daily_notes/{date}.md へ追記保存し LINE 通知後に移動する", async () => {
   const s3 = makeFakeS3({
-    "notes_inbox/note 1.jpg": {
-      bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
-      contentType: IMAGE_MIME_JPEG,
+    bytesByKey: {
+      "notes_inbox/note 1.jpg": {
+        bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+        contentType: IMAGE_MIME_JPEG,
+      },
     },
   });
-  const requests: Array<{ headers: Headers; body: Record<string, unknown> }> = [];
+  const lineMessages: string[] = [];
   const summary = await runInboxWithMcp({
     event: {
       Records: [{ s3: { bucket: { name: "notes-inbox-bucket" }, object: { key: "notes_inbox/note+1.jpg" } } }],
@@ -98,61 +128,196 @@ test("runInboxWithMcp は obsidian / line の mcp_servers で文字起こし後�
     settings: baseSettings,
     credentials: baseCredentials,
     s3Client: s3.client,
-    fetchImpl: async (_url, options) => {
-      requests.push({
-        headers: new Headers(options?.headers),
-        body: JSON.parse(String(options?.body ?? "{}")),
-      });
-      return new Response(
-        JSON.stringify({
-          model: "claude-sonnet-5-5",
-          usage: { input_tokens: 50, output_tokens: 20 },
-          content: [{ type: "text", text: "完了" }],
-        }),
-        { status: 200 },
-      );
+    lineClient: {
+      push: async (text) => {
+        lineMessages.push(text);
+      },
+    },
+    fetchImpl: async (url) => {
+      if (String(url) === CLAUDE_API_URL) {
+        return new Response(
+          JSON.stringify({
+            model: "claude-sonnet-5-5",
+            usage: { input_tokens: 50, output_tokens: 20 },
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  date: "2026-12-06",
+                  topicTitle: "2026-12-06",
+                  markdown: "## 今日の振り返り\n- ランニングした",
+                }),
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (String(url) === TYPESAFE_SYSTEM_ONE_URL) {
+        return new Response(
+          JSON.stringify({
+            model: "jev-latest",
+            answers: {
+              is_categorizable: { type: "noul", noul: 0.95 },
+              target_folder: { type: "choice", choice: "daily", probabilities: { daily: 0.94 } },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unexpected URL: ${String(url)}`);
     },
     recordUsage: async () => {},
   });
 
   expect(summary).toEqual({ processed: 1, failed: 0, skipped: 0, deferred: 0 });
-  expect(requests).toHaveLength(1);
-  expect(requests[0].headers.get("anthropic-beta")).toBe("mcp-client-2025-11-20");
-  expect(requests[0].body.mcp_servers).toEqual([
-    {
-      type: "url",
-      url: "https://obsidian.infra-practice.jp/",
-      name: "obsidian-s3",
-      authorization_token: "mcp-inbox-token",
-    },
-    {
-      type: "url",
-      url: "https://line.infra-practice.jp/",
-      name: "line-notification",
-      authorization_token: "mcp-inbox-token",
-    },
-  ]);
+  const putCommand = s3.commands.find((cmd) => cmd instanceof PutObjectCommand) as PutObjectCommand;
+  expect(putCommand.input.Bucket).toBe("notes-vault-bucket");
+  expect(putCommand.input.Key).toBe("00_daily_notes/2026-12-06.md");
+  expect(String(putCommand.input.Body)).toContain("  - daily");
+  expect(String(putCommand.input.Body)).toContain("## 今日の振り返り");
 
-  expect(s3.commands).toHaveLength(3);
-  expect(s3.commands[0]).toBeInstanceOf(GetObjectCommand);
-  expect(s3.commands[1]).toBeInstanceOf(CopyObjectCommand);
-  expect((s3.commands[1] as CopyObjectCommand).input).toEqual({
+  const copyCommand = s3.commands.find((cmd) => cmd instanceof CopyObjectCommand) as CopyObjectCommand;
+  expect(copyCommand.input).toEqual({
     Bucket: "notes-inbox-bucket",
     CopySource: "notes-inbox-bucket/notes_inbox/note%201.jpg",
     Key: "notes_processed/note 1.jpg",
   });
-  expect(s3.commands[2]).toBeInstanceOf(DeleteObjectCommand);
-  expect((s3.commands[2] as DeleteObjectCommand).input).toEqual({
+  const deleteCommand = s3.commands.find((cmd) => cmd instanceof DeleteObjectCommand) as DeleteObjectCommand;
+  expect(deleteCommand.input).toEqual({
     Bucket: "notes-inbox-bucket",
     Key: "notes_inbox/note 1.jpg",
   });
+  expect(lineMessages).toHaveLength(1);
+  expect(lineMessages[0]).toContain("保存先: 00_daily_notes/2026-12-06");
+});
+
+test("runInboxWithMcp は study 判定時に 02_study/{topicTitle}.md へ新規保存し同名衝突時は日付サフィックスを付ける", async () => {
+  const s3 = makeFakeS3({
+    vaultNotesByPrefix: {
+      "02_study/": ["02_study/TypeScript設計.md"],
+    },
+  });
+  const lineMessages: string[] = [];
+  const summary = await runInboxWithMcp({
+    event: {
+      Records: [{ s3: { bucket: { name: "notes-inbox-bucket" }, object: { key: "notes_inbox/study.png" } } }],
+    },
+    context: { getRemainingTimeInMillis: () => 300_000 },
+    settings: baseSettings,
+    credentials: baseCredentials,
+    s3Client: s3.client,
+    lineClient: {
+      push: async (text) => {
+        lineMessages.push(text);
+      },
+    },
+    now: new Date("2026-12-06T00:00:00Z"),
+    fetchImpl: async (url) => {
+      if (String(url) === CLAUDE_API_URL) {
+        return new Response(
+          JSON.stringify({
+            model: "claude-sonnet-5-5",
+            usage: { input_tokens: 50, output_tokens: 20 },
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  date: null,
+                  topicTitle: "TypeScript設計",
+                  markdown: "# TypeScript 設計メモ\n- 型を厳格にする",
+                }),
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (String(url) === TYPESAFE_SYSTEM_ONE_URL) {
+        return new Response(
+          JSON.stringify({
+            model: "jev-latest",
+            answers: {
+              is_categorizable: { type: "noul", noul: 0.92 },
+              target_folder: { type: "choice", choice: "study", probabilities: { study: 0.91 } },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unexpected URL: ${String(url)}`);
+    },
+    recordUsage: async () => {},
+  });
+
+  expect(summary).toEqual({ processed: 1, failed: 0, skipped: 0, deferred: 0 });
+  const putCommand = s3.commands.find((cmd) => cmd instanceof PutObjectCommand) as PutObjectCommand;
+  expect(putCommand.input.Key).toBe("02_study/TypeScript設計_2026-12-06.md");
+  expect(String(putCommand.input.Body)).toContain("  - study");
+  expect(lineMessages[0]).toContain("保存先: 02_study/TypeScript設計_2026-12-06");
+});
+
+test("runInboxWithMcp は Jev 判定保留時に 01_inbox/{topicTitle}.md へフォールバック保存する", async () => {
+  const s3 = makeFakeS3();
+  const summary = await runInboxWithMcp({
+    event: {
+      Records: [{ s3: { bucket: { name: "notes-inbox-bucket" }, object: { key: "notes_inbox/misc.png" } } }],
+    },
+    context: { getRemainingTimeInMillis: () => 300_000 },
+    settings: baseSettings,
+    credentials: baseCredentials,
+    s3Client: s3.client,
+    lineClient: { push: async () => {} },
+    now: new Date("2026-12-06T00:00:00Z"),
+    fetchImpl: async (url) => {
+      if (String(url) === CLAUDE_API_URL) {
+        return new Response(
+          JSON.stringify({
+            model: "claude-sonnet-5-5",
+            usage: { input_tokens: 50, output_tokens: 20 },
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  date: null,
+                  topicTitle: "雑記メモ",
+                  markdown: "いろいろメモ",
+                }),
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (String(url) === TYPESAFE_SYSTEM_ONE_URL) {
+        return new Response(
+          JSON.stringify({
+            model: "jev-latest",
+            answers: {
+              is_categorizable: { type: "noul", noul: 0.5 },
+              target_folder: { type: "choice", choice: "ideas", probabilities: { ideas: 0.6 } },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unexpected URL: ${String(url)}`);
+    },
+    recordUsage: async () => {},
+  });
+
+  expect(summary).toEqual({ processed: 1, failed: 0, skipped: 0, deferred: 0 });
+  const putCommand = s3.commands.find((cmd) => cmd instanceof PutObjectCommand) as PutObjectCommand;
+  expect(putCommand.input.Key).toBe("01_inbox/雑記メモ.md");
 });
 
 test("runInboxWithMcp はサイズ上限超過の画像をスキップする", async () => {
   const s3 = makeFakeS3({
-    "notes_inbox/note.png": {
-      bytes: Buffer.alloc(20),
-      contentType: IMAGE_MIME_PNG,
+    bytesByKey: {
+      "notes_inbox/note.png": {
+        bytes: Buffer.alloc(20),
+        contentType: IMAGE_MIME_PNG,
+      },
     },
   });
   let called = 0;
@@ -195,7 +360,7 @@ test("runInboxWithMcp は残り時間不足のとき残件を deferred にして
   expect(s3.commands).toHaveLength(0);
 });
 
-test("runInboxWithMcp は Claude API 失敗時に failed をカウントし notes_inbox/ から削除しない", async () => {
+test("runInboxWithMcp は Claude API や Jev API 失敗時に failed をカウントし notes_inbox/ から削除しない", async () => {
   const s3 = makeFakeS3();
   const summary = await runInboxWithMcp({
     event: {
