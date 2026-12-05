@@ -23,9 +23,12 @@ export interface BaseSettings {
   notesBucketName: string;
   obsidianVaultName: string;
   obsidianDailyFolder: string;
+  obsidianInboxFolder: string;
   anthropicApiKey: string;
   anthropicWif?: AnthropicWifConfig;
   claudeModelId: string;
+  typesafeApiKey: string;
+  typesafeModel: string;
   transcriptionProvider: string;
   googleServiceAccountJson: string;
   lineChannelAccessToken: string;
@@ -38,4 +41,5 @@ export interface Credentials {
   lineChannelAccessToken: string;
   lineUserId: string;
   mcpAuthToken?: string;
+  typesafeApiKey?: string;
 }

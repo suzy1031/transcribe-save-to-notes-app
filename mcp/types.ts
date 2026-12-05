@@ -106,6 +106,20 @@ export interface CreateUsageMcpServerOptions {
   tableName?: string;
 }
 
+export interface CreateJevMcpServerOptions {
+  classify?: (input: {
+    title: string;
+    body: string;
+    date?: string;
+    sourceFolder?: string;
+  }) => Promise<Record<string, unknown>>;
+  resolveApiKey?: () => Promise<string>;
+  model?: string;
+  dailyFolder?: string;
+  inboxFolder?: string;
+  fetchImpl?: typeof fetch;
+}
+
 export interface McpServer {
   handleMessage(message: unknown): Promise<JsonRpcResponse | null>;
   handlePayload(payload: unknown): Promise<JsonRpcResponse | JsonRpcResponse[] | null>;
