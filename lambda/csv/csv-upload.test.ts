@@ -232,3 +232,63 @@ test("API Gateway HTTP API v2 イベント形式（base64 ボディ）をアン�
   });
   expect(s3.commands[0].input.Body).toBe(csvBody);
 });
+
+test("Shift_JIS エンコードの CSV や Bun Lambda レイヤーの request.aws base64 ボディを UTF-8 に復元して保存する", async () => {
+  const s3 = createMockS3();
+  const handler = createCsvUploadFetchHandler({
+    env: { CSV_INBOX_BUCKET_NAME: "csv-inbox-bucket", CSV_INBOX_FOLDER_NAME: "csv_inbox" },
+    s3Client: s3.client,
+    resolveAuthToken: async () => "secret-token",
+  });
+
+  // Shift_JIS: "金額,日付,メモ,カテゴリー名\n-500,2026/11/29,,タバコ\n-640,2026/11/29,,デビット支払い\n"
+  const sjisBytes = Buffer.from([
+    0x8b, 0xe0, 0x8a, 0x7a, 0x2c, 0x93, 0xfa, 0x95, 0x74, 0x2c, 0x83, 0x81, 0x83, 0x82, 0x2c, 0x83, 0x4a, 0x83, 0x65,
+    0x83, 0x53, 0x83, 0x8a, 0x81, 0x5b, 0x96, 0xbc, 0x0a, 0x2d, 0x35, 0x30, 0x30, 0x2c, 0x32, 0x30, 0x32, 0x36, 0x2f,
+    0x31, 0x31, 0x2f, 0x32, 0x39, 0x2c, 0x2c, 0x83, 0x5e, 0x83, 0x6f, 0x83, 0x52, 0x0a, 0x2d, 0x36, 0x34, 0x30, 0x2c,
+    0x32, 0x30, 0x32, 0x36, 0x2f, 0x31, 0x31, 0x2f, 0x32, 0x39, 0x2c, 0x2c, 0x83, 0x66, 0x83, 0x72, 0x83, 0x62, 0x83,
+    0x67, 0x8e, 0x78, 0x95, 0xa5, 0x82, 0xa2, 0x0a,
+  ]);
+  const expectedUtf8 = "金額,日付,メモ,カテゴリー名\n-500,2026/11/29,,タバコ\n-640,2026/11/29,,デビット支払い\n";
+
+  // 1. 直接バイナリ送信
+  const directRes = await handler.fetch(
+    new Request("https://csv-upload.infra-practice.jp/", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer secret-token",
+        "content-type": "text/csv",
+        "x-file-name": "amounts.csv",
+      },
+      body: sjisBytes,
+    }),
+  );
+  expect(directRes.status).toBe(202);
+  expect(s3.commands[0].input.Body).toBe(expectedUtf8);
+
+  // 2. Bun Lambda レイヤーが request.body を壊れた UTF-8 にしても request.aws から復元できる
+  const reqWithAws = new Request("https://csv-upload.infra-practice.jp/", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer secret-token",
+      "content-type": "text/csv",
+      "x-file-name": "amounts.csv",
+    },
+    body: sjisBytes.toString("utf8"),
+  }) as Request & { aws?: unknown };
+  reqWithAws.aws = {
+    version: "2.0",
+    headers: {
+      authorization: "Bearer secret-token",
+      "content-type": "text/csv",
+      "x-file-name": "amounts.csv",
+    },
+    requestContext: { http: { method: "POST" } },
+    body: sjisBytes.toString("base64"),
+    isBase64Encoded: true,
+  };
+
+  const awsRes = await handler.fetch(reqWithAws);
+  expect(awsRes.status).toBe(202);
+  expect(s3.commands[1].input.Body).toBe(expectedUtf8);
+});

@@ -40,6 +40,22 @@ export function isCsvFile(file: FileLike): boolean {
 }
 
 /**
+ * CSV の生バイト列を UTF-8（厳密検証）としてデコードし、不正な UTF-8 シーケンスの場合は Shift_JIS としてデコードする。
+ * @param bytes CSV の生バイト列
+ * @returns デコードされた UTF-8 文字列
+ */
+export function decodeCsvBytes(bytes: Uint8Array): string {
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("shift_jis").decode(bytes);
+  }
+}
+
+/**
  * RFC 4180 準拠（BOM・CRLF・引用符内改行・`""` エスケープ対応）で CSV 文字列を 2 次元配列にパースする。
  * 引用符が閉じていない場合はエラーを送出する。
  * @param text CSV テキスト

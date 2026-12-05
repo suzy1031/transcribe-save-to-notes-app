@@ -15,6 +15,7 @@ import {
   appendCashTotalRow,
   appendDebitTotalRow,
   appendTotalRow,
+  decodeCsvBytes,
   parseCsv,
   parseMarkdownTable,
   rowsToMarkdownTable,
@@ -163,7 +164,14 @@ export async function runCsvImport({
         Key: target.key,
       }),
     );
-    const csvText = getOutput?.Body ? await getOutput.Body.transformToString("utf-8") : "";
+    let csvText = "";
+    if (getOutput?.Body) {
+      if (typeof getOutput.Body.transformToByteArray === "function") {
+        csvText = decodeCsvBytes(await getOutput.Body.transformToByteArray());
+      } else {
+        csvText = await getOutput.Body.transformToString("utf-8");
+      }
+    }
     if (csvText.trim() === "") {
       console.log(`空の CSV ファイルのためスキップします: s3://${target.bucket}/${target.key}`);
       continue;
