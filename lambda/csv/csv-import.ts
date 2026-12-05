@@ -43,8 +43,8 @@ export interface CsvImportFileResult {
   processedKey: string;
   title: string;
   noteKey: string;
-  skipped: boolean;
-  rowCount?: number;
+  overwritten: boolean;
+  rowCount: number;
 }
 
 export interface CsvImportRunResult {
@@ -82,27 +82,18 @@ function buildSuccessNotification({
   title,
   rowCount,
   appLink,
+  overwritten,
 }: {
   filename: string;
   title: string;
   rowCount: number;
   appLink: string;
+  overwritten: boolean;
 }): string {
-  const lines = [`家計簿 CSV「${filename}」を取り込みました`, `ノート: ${title}（${rowCount}行）`];
-  if (appLink) lines.push(appLink);
-  return lines.join("\n");
-}
-
-function buildSkippedNotification({
-  filename,
-  title,
-  appLink,
-}: {
-  filename: string;
-  title: string;
-  appLink: string;
-}): string {
-  const lines = [`家計簿 CSV「${filename}」は同名ノート（${title}）が既に存在するためスキップしました`];
+  const heading = overwritten
+    ? `家計簿 CSV「${filename}」で同名ノートを上書き更新しました`
+    : `家計簿 CSV「${filename}」を取り込みました`;
+  const lines = [heading, `ノート: ${title}（${rowCount}行）`];
   if (appLink) lines.push(appLink);
   return lines.join("\n");
 }
@@ -181,64 +172,50 @@ export async function runCsvImport({
     const expectedTitle = `${today}_${baseName}`;
 
     let noteKey: string;
-    let skipped = false;
-    let rowCount: number | undefined;
+    let overwritten = false;
+    let rowCount: number;
     try {
       const existingNotes = await obsidian.listNotes({
         folder: settings.householdBudgetFolder,
         createdDateGte: ALL_NOTES_SINCE,
       });
-      const existing = existingNotes.find((note) => note.title === expectedTitle);
+      overwritten = existingNotes.some((note) => note.title === expectedTitle);
 
-      if (existing) {
-        skipped = true;
-        noteKey = existing.key;
-        if (resolvedLineClient) {
-          const appLink = obsidianAppNoteLink(settings.obsidianVaultName, noteKey);
-          await resolvedLineClient.push(
-            buildSkippedNotification({
-              filename: target.filename,
-              title: expectedTitle,
-              appLink,
-            }),
-          );
-        }
-      } else {
-        const parsed = parseCsv(csvText);
-        const weekly = appendCashTotalRow(appendDebitTotalRow(appendTotalRow(parsed)));
-        const noteByTitle = new Map(existingNotes.map((note) => [note.title, note]));
-        const rows = await rowsWithCumulative(
-          weekly,
-          expectedTitle,
-          existingNotes.map((note) => note.title),
-          async (noteTitle) => {
-            const note = noteByTitle.get(noteTitle);
-            if (!note) return [];
-            const md = await obsidian.readMarkdown(note.key);
-            return parseMarkdownTable(md);
-          },
+      const parsed = parseCsv(csvText);
+      const weekly = appendCashTotalRow(appendDebitTotalRow(appendTotalRow(parsed)));
+      const noteByTitle = new Map(existingNotes.map((note) => [note.title, note]));
+      const rows = await rowsWithCumulative(
+        weekly,
+        expectedTitle,
+        existingNotes.map((note) => note.title),
+        async (noteTitle) => {
+          const note = noteByTitle.get(noteTitle);
+          if (!note) return [];
+          const md = await obsidian.readMarkdown(note.key);
+          return parseMarkdownTable(md);
+        },
+      );
+      const markdown = rowsToMarkdownTable(rows);
+      noteKey = await obsidian.createNote({
+        folder: settings.householdBudgetFolder,
+        title: expectedTitle,
+        markdown,
+        date: today,
+        tags: ["household-budget"],
+      });
+      rowCount = rows.length;
+
+      if (resolvedLineClient) {
+        const appLink = obsidianAppNoteLink(settings.obsidianVaultName, noteKey);
+        await resolvedLineClient.push(
+          buildSuccessNotification({
+            filename: target.filename,
+            title: expectedTitle,
+            rowCount,
+            appLink,
+            overwritten,
+          }),
         );
-        const markdown = rowsToMarkdownTable(rows);
-        noteKey = await obsidian.createNote({
-          folder: settings.householdBudgetFolder,
-          title: expectedTitle,
-          markdown,
-          date: today,
-          tags: ["household-budget"],
-        });
-        rowCount = rows.length;
-
-        if (resolvedLineClient) {
-          const appLink = obsidianAppNoteLink(settings.obsidianVaultName, noteKey);
-          await resolvedLineClient.push(
-            buildSuccessNotification({
-              filename: target.filename,
-              title: expectedTitle,
-              rowCount,
-              appLink,
-            }),
-          );
-        }
       }
     } catch (error) {
       const msg = error instanceof Error ? sanitizeErrorMessage(error.message) : String(error);
@@ -267,8 +244,8 @@ export async function runCsvImport({
       processedKey,
       title: expectedTitle,
       noteKey,
-      skipped,
-      ...(rowCount !== undefined ? { rowCount } : {}),
+      overwritten,
+      rowCount,
     });
   }
 
