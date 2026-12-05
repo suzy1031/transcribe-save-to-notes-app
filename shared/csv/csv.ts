@@ -207,29 +207,38 @@ function formatUtcDate(date: Date): string {
 }
 
 /**
- * CSV の明細日付（最古の日付、無ければ `fallbackDate`）が属する
- * 日曜始まり〜土曜終わりの 1 週間から `YYYY-MM-DD〜MM-DD` 形式のノートタイトルを生成する。
- * 日曜や土曜の明細が 0 件・未記載でも 1 週間の期間（日曜〜土曜）となる。
+ * CSV の明細日付から `YYYY-MM-DD〜MM-DD` 形式のノートタイトルを生成する。
+ * - 明細の最古日と最新日が同じ 1 週間（日曜始まり〜土曜終わり）に収まる場合は、
+ *   日曜・土曜が未記載でもその 1 週間（日曜〜土曜）とする。
+ * - 1 週間を超える期間（例: 1 ヶ月分 `2026-11-01`〜`2026-11-30`）の場合は、最古日〜最新日とする。
+ * - 日付列や日付値が無い場合は `fallbackDate` が属する日曜〜土曜とする。
  * @param rows ヘッダーを含む CSV の行データ
  * @param fallbackDate 日付列や日付値が無い場合に使う基準日（`YYYY-MM-DD`）
  * @returns `YYYY-MM-DD〜MM-DD` 形式のタイトル（年またぎも終了側は `MM-DD`）
  */
 export function weeklySheetTitle(rows: ReadonlyArray<ReadonlyArray<string>>, fallbackDate: string): string {
   const dateIndex = dateColumnIndex(rows);
-  let anchor: string | null = null;
+  let earliest: string | null = null;
+  let latest: string | null = null;
   if (dateIndex !== null) {
     for (const row of rows.slice(1)) {
       const date = rowDate(row, dateIndex);
-      if (date !== null && (anchor === null || date < anchor)) anchor = date;
+      if (date === null) continue;
+      if (earliest === null || date < earliest) earliest = date;
+      if (latest === null || date > latest) latest = date;
     }
   }
-  const base = anchor ?? fallbackDate;
+  const base = earliest ?? fallbackDate;
   const [year, month, day] = base.split("-").map(Number);
   const utc = new Date(Date.UTC(year, month - 1, day));
   const dayOfWeek = utc.getUTCDay();
-  const start = new Date(Date.UTC(year, month - 1, day - dayOfWeek));
-  const end = new Date(Date.UTC(year, month - 1, day - dayOfWeek + 6));
-  return `${formatUtcDate(start)}〜${formatUtcDate(end).slice(5)}`;
+  const weekStart = formatUtcDate(new Date(Date.UTC(year, month - 1, day - dayOfWeek)));
+  const weekEnd = formatUtcDate(new Date(Date.UTC(year, month - 1, day - dayOfWeek + 6)));
+
+  if (earliest !== null && latest !== null && latest > weekEnd) {
+    return `${earliest}〜${latest.slice(5)}`;
+  }
+  return `${weekStart}〜${weekEnd.slice(5)}`;
 }
 
 /**
