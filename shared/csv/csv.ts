@@ -263,7 +263,7 @@ export function appendDebitTotalRow(rows: ReadonlyArray<ReadonlyArray<string>>):
 }
 
 /**
- * C列が空欄または「現金」「現金支払い」の行（D列が「デビット支払い」の行およびサマリー行を除く）を集計し、
+ * D列が「デビット支払い」以外の明細行（サマリー行を除く）を集計し、
  * 末尾に現金支払い合計行を追加した新しい 2 次元配列を返す。
  * @param rows 行データ
  * @returns 現金支払い合計行が追加された新しい行データ

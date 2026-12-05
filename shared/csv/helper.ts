@@ -2,8 +2,6 @@ import type { MonthSums } from "../../interfaces/csv.ts";
 import {
   AMOUNT_PATTERN,
   CASH_AMOUNT_COLUMN_INDEX,
-  CASH_CATEGORIES,
-  CASH_CATEGORY_COLUMN_INDEX,
   CASH_TOTAL_LABEL_COLUMN_INDEX,
   DATE_HEADER,
   DATE_PATTERN,
@@ -103,23 +101,18 @@ export function rowDate(row: ReadonlyArray<unknown>, dateIndex: number): string 
 
 /**
  * 指定行が現金支払い明細であるかを判定する。
- * C列（メモ列）が空欄、または「現金」「現金支払い」の行を現金とみなす。
- * ただし、D列が「デビット支払い」の行や、合計・累計などのサマリー行、C列が存在しない行は除外する。
+ * D列（カテゴリー名）が「デビット支払い」以外の明細行を現金とみなす（C列のメモ内容は問わない）。
+ * ただし、合計・累計などのサマリー行や、D列が存在しない行は除外する。
  * @param row 1 行分のセル配列
  * @returns 現金支払い明細であれば `true`
  */
 export function isCashRow(row: ReadonlyArray<string>): boolean {
-  if (row.length <= CASH_CATEGORY_COLUMN_INDEX) return false;
+  if (row.length <= DEBIT_CATEGORY_COLUMN_INDEX) return false;
   if (String(row[0] ?? "").trim() === "合計") return false;
   if (row.slice(1).every((cell) => String(cell ?? "").trim() === "")) return false;
 
   const debitCategory = String(row[DEBIT_CATEGORY_COLUMN_INDEX] ?? "").trim();
-  if (debitCategory === DEBIT_CATEGORY || SUMMARY_ROW_LABELS.has(debitCategory)) {
-    return false;
-  }
-
-  const cashCell = String(row[CASH_CATEGORY_COLUMN_INDEX] ?? "").trim();
-  return cashCell === "" || CASH_CATEGORIES.has(cashCell);
+  return debitCategory !== DEBIT_CATEGORY && !SUMMARY_ROW_LABELS.has(debitCategory);
 }
 
 /**
