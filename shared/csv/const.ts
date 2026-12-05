@@ -1,4 +1,5 @@
 export const SHEET_TITLE_PATTERN = /^(\d{4}-\d{2}-\d{2})_(.+)$/;
+export const WEEKLY_TITLE_PATTERN = /^(\d{4}-\d{2}-\d{2})〜(\d{2}-\d{2})$/;
 
 export const AMOUNT_PATTERN = /^-?\d+(\.\d+)?$/;
 export const DEBIT_CATEGORY = "デビット支払い";

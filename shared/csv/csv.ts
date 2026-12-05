@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { FileLike } from "../../interfaces/csv.ts";
 import {
+  AMOUNT_PATTERN,
   CASH_AMOUNT_COLUMN_INDEX,
   CASH_TOTAL_LABEL,
   CASH_TOTAL_LABEL_COLUMN_INDEX,
@@ -12,6 +13,7 @@ import {
   DEBIT_CATEGORY_COLUMN_INDEX,
   DEBIT_TOTAL_LABEL,
   SHEET_TITLE_PATTERN,
+  WEEKLY_TITLE_PATTERN,
 } from "./const.ts";
 import {
   amountColumnIndex,
@@ -109,11 +111,19 @@ export function parseCsv(text: unknown): string[][] {
   return rows;
 }
 
-function escapeMarkdownCell(value: unknown): string {
-  return String(value ?? "")
+function formatNumericString(value: string): string {
+  if (!AMOUNT_PATTERN.test(value)) return value;
+  const [intPart, fracPart] = value.split(".");
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return fracPart !== undefined ? `${formattedInt}.${fracPart}` : formattedInt;
+}
+
+function escapeMarkdownCell(value: unknown, formatNumbers: boolean = false): string {
+  const escaped = String(value ?? "")
     .replace(/\r?\n/g, " ")
     .replace(/\|/g, "\\|")
     .trim();
+  return formatNumbers ? formatNumericString(escaped) : escaped;
 }
 
 function splitMarkdownTableRow(line: string): string[] {
@@ -137,6 +147,7 @@ function splitMarkdownTableRow(line: string): string[] {
 
 /**
  * 2 次元配列の行データを GFM / Obsidian Markdown テーブル文字列へ変換する。
+ * データ行の数値セルは三桁区切りのカンマ付きで出力する。
  * @param rows 1 行目をヘッダーとする 2 次元配列
  * @returns Markdown テーブル文字列
  */
@@ -144,13 +155,13 @@ export function rowsToMarkdownTable(rows: ReadonlyArray<ReadonlyArray<unknown>>)
   if (rows.length === 0) return "";
   const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
   if (width === 0) return "";
-  const formatRow = (row: ReadonlyArray<unknown>): string => {
-    const padded = Array.from({ length: width }, (_, index) => escapeMarkdownCell(row[index] ?? ""));
+  const formatRow = (row: ReadonlyArray<unknown>, formatNumbers: boolean): string => {
+    const padded = Array.from({ length: width }, (_, index) => escapeMarkdownCell(row[index] ?? "", formatNumbers));
     return `| ${padded.join(" | ")} |`;
   };
-  const header = formatRow(rows[0]);
+  const header = formatRow(rows[0], false);
   const separator = `| ${Array.from({ length: width }, () => "---").join(" | ")} |`;
-  const body = rows.slice(1).map(formatRow);
+  const body = rows.slice(1).map((row) => formatRow(row, true));
   return [header, separator, ...body].join("\n");
 }
 
@@ -175,13 +186,45 @@ export function parseMarkdownTable(markdown: string): string[][] {
     .map(splitMarkdownTableRow);
 }
 
+function formatUtcDate(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
 /**
- * `YYYY-MM-DD_<stem>` 形式のシートタイトルを日付とファイル名部分（stem）に分解する。
+ * CSV の明細日付（最古の日付、無ければ `fallbackDate`）が属する
+ * 日曜始まり〜土曜終わりの 1 週間から `YYYY-MM-DD〜MM-DD` 形式のノートタイトルを生成する。
+ * 日曜や土曜の明細が 0 件・未記載でも 1 週間の期間（日曜〜土曜）となる。
+ * @param rows ヘッダーを含む CSV の行データ
+ * @param fallbackDate 日付列や日付値が無い場合に使う基準日（`YYYY-MM-DD`）
+ * @returns `YYYY-MM-DD〜MM-DD` 形式のタイトル（年またぎも終了側は `MM-DD`）
+ */
+export function weeklySheetTitle(rows: ReadonlyArray<ReadonlyArray<string>>, fallbackDate: string): string {
+  const dateIndex = dateColumnIndex(rows);
+  let anchor: string | null = null;
+  if (dateIndex !== null) {
+    for (const row of rows.slice(1)) {
+      const date = rowDate(row, dateIndex);
+      if (date !== null && (anchor === null || date < anchor)) anchor = date;
+    }
+  }
+  const base = anchor ?? fallbackDate;
+  const [year, month, day] = base.split("-").map(Number);
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  const dayOfWeek = utc.getUTCDay();
+  const start = new Date(Date.UTC(year, month - 1, day - dayOfWeek));
+  const end = new Date(Date.UTC(year, month - 1, day - dayOfWeek + 6));
+  return `${formatUtcDate(start)}〜${formatUtcDate(end).slice(5)}`;
+}
+
+/**
+ * `YYYY-MM-DD〜MM-DD` または `YYYY-MM-DD_<stem>` 形式のシートタイトルを基準日と stem に分解する。
  * 形式に一致しない場合は `null` を返す。
  * @param title シートタイトル
  * @returns 分解結果、または不一致時は `null`
  */
 export function parseSheetTitle(title: string): { date: string; stem: string } | null {
+  const weeklyMatch = WEEKLY_TITLE_PATTERN.exec(title);
+  if (weeklyMatch) return { date: weeklyMatch[1], stem: "" };
   const match = SHEET_TITLE_PATTERN.exec(title);
   if (!match) return null;
   return { date: match[1], stem: match[2] };

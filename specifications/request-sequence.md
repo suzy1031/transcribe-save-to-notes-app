@@ -237,7 +237,7 @@ sequenceDiagram
 
 ## CsvImport — 家計簿 CSV を Obsidian Markdown テーブルへ取り込む (`lambda/csv/csv-import.ts`)
 
-Drive の `csv_inbox` にある CSV を読み、合計・デビット・現金・月次累計行を付与した Markdown テーブルとして S3 の `household_budget/{YYYY-MM-DD}_{stem}.md` に保存する。成功したファイルだけ `csv_processed` へ移動する。0件は LINE に「今週対象のCSVはありませんでした」。1件以上は成功件数、失敗件数、Obsidian アプリリンク（`obsidian://open?...`）、失敗ファイルを1通で通知する。同名ノートがあるファイルは上書き更新する。
+Drive の `csv_inbox` にある CSV を読み、合計・デビット・現金・月次累計行を付与した Markdown テーブルとして S3 の `household_budget/{YYYY-MM-DD}〜{MM-DD}.md`（明細日付が属する日曜始まり〜土曜終わりの 1 週間）に保存する。成功したファイルだけ `csv_processed` へ移動する。0件は LINE に「今週対象のCSVはありませんでした」。1件以上は成功件数、失敗件数、Obsidian アプリリンク（`obsidian://open?...`）、失敗ファイルを1通で通知する。同名ノートがあるファイルは上書き更新する。
 
 ```mermaid
 sequenceDiagram

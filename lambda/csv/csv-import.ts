@@ -18,6 +18,7 @@ import {
   parseCsv,
   parseMarkdownTable,
   rowsToMarkdownTable,
+  weeklySheetTitle,
 } from "../../shared/csv/csv.ts";
 import { rowsWithCumulative } from "../../shared/csv/helper.ts";
 import { runLogged } from "../../shared/job.ts";
@@ -168,20 +169,19 @@ export async function runCsvImport({
       continue;
     }
 
-    const baseName = target.filename.replace(/\.csv$/i, "");
-    const expectedTitle = `${today}_${baseName}`;
-
+    let expectedTitle: string;
     let noteKey: string;
     let overwritten = false;
     let rowCount: number;
     try {
+      const parsed = parseCsv(csvText);
+      expectedTitle = weeklySheetTitle(parsed, today);
       const existingNotes = await obsidian.listNotes({
         folder: settings.householdBudgetFolder,
         createdDateGte: ALL_NOTES_SINCE,
       });
       overwritten = existingNotes.some((note) => note.title === expectedTitle);
 
-      const parsed = parseCsv(csvText);
       const weekly = appendCashTotalRow(appendDebitTotalRow(appendTotalRow(parsed)));
       const noteByTitle = new Map(existingNotes.map((note) => [note.title, note]));
       const rows = await rowsWithCumulative(

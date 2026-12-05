@@ -16,6 +16,7 @@ import {
   parseCsv,
   parseMarkdownTable,
   rowsToMarkdownTable,
+  weeklySheetTitle,
 } from "../../shared/csv/csv.ts";
 import {
   csvImportSettingsFromEnv,
@@ -328,31 +329,78 @@ test("appendCumulativeRows はスラッシュ区切りの日付を同じ月と�
   ).toEqual([...weekly, ["750", "", "", "累計 合計"], ["340", "", "", "デビット 合計"], ["410", "", "", "現金 合計"]]);
 });
 
-test("earlierSheetTitles は同じファイル名で今回より前のシートを新しい順に返す", () => {
+test("weeklySheetTitle は明細日付が属する日曜始まり〜土曜終わりの YYYY-MM-DD〜MM-DD を返す", () => {
+  expect(
+    weeklySheetTitle(
+      [
+        ["金額", "日付", "メモ", "カテゴリー名"],
+        ["-550", "2026/12/04", "", "食費"],
+        ["-140", "2026/12/03", "食費", "デビット支払い"],
+      ],
+      "2026-12-10",
+    ),
+  ).toBe("2026-11-29〜12-05");
+  expect(
+    weeklySheetTitle(
+      [
+        ["金額", "日付", "メモ", "カテゴリー名"],
+        ["-500", "2026/12/30", "", "食費"],
+      ],
+      "2027-01-03",
+    ),
+  ).toBe("2026-12-27〜01-02");
+  expect(
+    weeklySheetTitle(
+      [
+        ["品目", "金額"],
+        ["pen", "100"],
+      ],
+      "2026-12-05",
+    ),
+  ).toBe("2026-11-29〜12-05");
+});
+
+test("earlierSheetTitles は同じ形式・ファイル名で今回より前のシートを新しい順に返す", () => {
   expect(
     earlierSheetTitles(
       ["2026-11-22_household", "2026-11-15_Household", "2026-11-22_other", "2026-12-06_household", "notes"],
       "2026-11-29_household",
     ),
   ).toEqual(["2026-11-22_household", "2026-11-15_Household"]);
+  expect(
+    earlierSheetTitles(
+      ["2026-11-22〜11-28", "2026-11-15〜11-21", "2026-12-06〜12-12", "2026-11-22_amounts", "notes"],
+      "2026-11-29〜12-05",
+    ),
+  ).toEqual(["2026-11-22〜11-28", "2026-11-15〜11-21"]);
 });
 
-test("rowsToMarkdownTable と parseMarkdownTable は2次元配列とMarkdownテーブルを相互変換する", () => {
+test("rowsToMarkdownTable と parseMarkdownTable は数値に三桁区切りカンマを付与し2次元配列へ戻せる", () => {
   const rows = [
     ["金額", "日付", "内容", "カテゴリー"],
     ["1200", "2026-11-15", "カフェ | ランチ", "デビット支払い"],
-    ["1200", "", "", "合計"],
+    ["-52551", "2026-11-16", "まとめ", "食費"],
+    ["1234.5", "2026-11-17", "小数", "日用品"],
+    ["-500", "", "", "合計"],
   ];
   const markdown = rowsToMarkdownTable(rows);
   expect(markdown).toBe(
     [
       "| 金額 | 日付 | 内容 | カテゴリー |",
       "| --- | --- | --- | --- |",
-      "| 1200 | 2026-11-15 | カフェ \\| ランチ | デビット支払い |",
-      "| 1200 |  |  | 合計 |",
+      "| 1,200 | 2026-11-15 | カフェ \\| ランチ | デビット支払い |",
+      "| -52,551 | 2026-11-16 | まとめ | 食費 |",
+      "| 1,234.5 | 2026-11-17 | 小数 | 日用品 |",
+      "| -500 |  |  | 合計 |",
     ].join("\n"),
   );
-  expect(parseMarkdownTable(markdown)).toEqual(rows);
+  expect(parseMarkdownTable(markdown)).toEqual([
+    ["金額", "日付", "内容", "カテゴリー"],
+    ["1,200", "2026-11-15", "カフェ | ランチ", "デビット支払い"],
+    ["-52,551", "2026-11-16", "まとめ", "食費"],
+    ["1,234.5", "2026-11-17", "小数", "日用品"],
+    ["-500", "", "", "合計"],
+  ]);
 });
 
 test("isCsvFile はcsv拡張子かtext/csvを受け、Googleスプレッドシートは除く", () => {
@@ -399,13 +447,13 @@ test("runCsvImport は S3 から CSV を取得し過去ノートと累計計算�
   ].join("\n");
   const previousNoteMarkdown = [
     "---",
-    'title: "2026-11-21_amounts"',
+    'title: "2026-11-15〜11-21"',
     "date: 2026-11-21",
     "---",
     "",
     "| 金額 | 日付 | メモ | カテゴリー名 |",
     "| --- | --- | --- | --- |",
-    "| -1000 | 2026/11/20 | 食費 | デビット支払い |",
+    "| -1,000 | 2026/11/20 | 食費 | デビット支払い |",
     "| -200 | 2026/11/20 | 現金 | 食費 |",
   ].join("\n");
 
@@ -422,7 +470,7 @@ test("runCsvImport は S3 から CSV を取得し過去ノートと累計計算�
         }
         if (
           command.input.Bucket === "notes-vault-bucket" &&
-          command.input.Key === "household_budget/2026-11-21_amounts.md"
+          command.input.Key === "household_budget/2026-11-15〜11-21.md"
         ) {
           return {
             Body: {
@@ -435,7 +483,7 @@ test("runCsvImport は S3 から CSV を取得し過去ノートと累計計算�
         return {
           Contents: [
             {
-              Key: "household_budget/2026-11-21_amounts.md",
+              Key: "household_budget/2026-11-15〜11-21.md",
               LastModified: new Date("2026-11-21T00:00:00Z"),
             },
           ],
@@ -481,8 +529,8 @@ test("runCsvImport は S3 から CSV を取得し過去ノートと累計計算�
         bucket: "csv-inbox-bucket",
         sourceKey: "csv_inbox/amounts.csv",
         processedKey: "csv_processed/amounts.csv",
-        title: "2026-11-29_amounts",
-        noteKey: "household_budget/2026-11-29_amounts.md",
+        title: "2026-11-22〜11-28",
+        noteKey: "household_budget/2026-11-22〜11-28.md",
         overwritten: false,
         rowCount: 10,
       },
@@ -492,16 +540,17 @@ test("runCsvImport は S3 から CSV を取得し過去ノートと累計計算�
   const putCommand = s3Commands.find((cmd) => cmd instanceof PutObjectCommand) as PutObjectCommand;
   expect(putCommand).toBeDefined();
   expect(putCommand.input.Bucket).toBe("notes-vault-bucket");
-  expect(putCommand.input.Key).toBe("household_budget/2026-11-29_amounts.md");
+  expect(putCommand.input.Key).toBe("household_budget/2026-11-22〜11-28.md");
   const body = String(putCommand.input.Body);
-  expect(body).toContain('title: "2026-11-29_amounts"');
+  expect(body).toContain('title: "2026-11-22〜11-28"');
   expect(body).toContain("  - household-budget");
-  expect(body).toContain("| -2283 |  |  |  |");
+  expect(body).toContain("| -1,440 | 2026/11/28 | 現金 | 食費 - ひとり |");
+  expect(body).toContain("| -2,283 |  |  |  |");
   expect(body).toContain("| -343 |  |  | デビット支払い合計 |");
-  expect(body).toContain("| -1940 |  |  | 現金支払い |");
-  expect(body).toContain("| -3483 |  |  | 累計 合計 |");
-  expect(body).toContain("| -1343 |  |  | デビット 合計 |");
-  expect(body).toContain("| -2140 |  |  | 現金 合計 |");
+  expect(body).toContain("| -1,940 |  |  | 現金支払い |");
+  expect(body).toContain("| -3,483 |  |  | 累計 合計 |");
+  expect(body).toContain("| -1,343 |  |  | デビット 合計 |");
+  expect(body).toContain("| -2,140 |  |  | 現金 合計 |");
 
   const copyCommand = s3Commands.find((cmd) => cmd instanceof CopyObjectCommand) as CopyObjectCommand;
   expect(copyCommand.input).toEqual({
@@ -517,8 +566,10 @@ test("runCsvImport は S3 から CSV を取得し過去ノートと累計計算�
 
   expect(pushedMessages).toHaveLength(1);
   expect(pushedMessages[0]).toContain("家計簿 CSV「amounts.csv」を取り込みました");
-  expect(pushedMessages[0]).toContain("2026-11-29_amounts");
-  expect(pushedMessages[0]).toContain("obsidian://open?vault=ks-vault&file=household_budget%2F2026-11-29_amounts");
+  expect(pushedMessages[0]).toContain("2026-11-22〜11-28");
+  expect(pushedMessages[0]).toContain(
+    `obsidian://open?vault=ks-vault&file=${encodeURIComponent("household_budget/2026-11-22〜11-28")}`,
+  );
 });
 
 test("runCsvImport は同名ノートが既に存在する場合に上書き更新して LINE 通知し csv_processed/ へ移動する", async () => {
@@ -537,7 +588,7 @@ test("runCsvImport は同名ノートが既に存在する場合に上書き更�
         return {
           Contents: [
             {
-              Key: "household_budget/2026-12-02_amounts.md",
+              Key: "household_budget/2026-11-29〜12-05.md",
               LastModified: new Date("2026-12-02T00:00:00Z"),
             },
           ],
@@ -574,8 +625,8 @@ test("runCsvImport は同名ノートが既に存在する場合に上書き更�
         bucket: "csv-inbox-bucket",
         sourceKey: "csv_inbox/amounts.csv",
         processedKey: "csv_processed/amounts.csv",
-        title: "2026-12-02_amounts",
-        noteKey: "household_budget/2026-12-02_amounts.md",
+        title: "2026-11-29〜12-05",
+        noteKey: "household_budget/2026-11-29〜12-05.md",
         overwritten: true,
         rowCount: 8,
       },
@@ -583,7 +634,7 @@ test("runCsvImport は同名ノートが既に存在する場合に上書き更�
   });
   const putCommand = s3Commands.find((cmd) => cmd instanceof PutObjectCommand) as PutObjectCommand;
   expect(putCommand).toBeDefined();
-  expect(putCommand.input.Key).toBe("household_budget/2026-12-02_amounts.md");
+  expect(putCommand.input.Key).toBe("household_budget/2026-11-29〜12-05.md");
   const body = String(putCommand.input.Body);
   expect(body).toContain("| -500 | 2026/12/02 |  | 食費 |");
   expect(body).toContain("| -500 |  |  | 累計 合計 |");
