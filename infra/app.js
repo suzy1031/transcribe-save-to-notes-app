@@ -90,7 +90,7 @@ class NotesPipelineStack extends Stack {
     const secret = new Secret(this, "Credentials", {
       secretName: "notes-pipeline/credentials",
       description:
-        "JSON with googleServiceAccount, anthropicApiKey, lineChannelAccessToken, lineUserId, mcpAuthToken, and typesafeApiKey. Replace the generated value before the first run.",
+        "JSON with googleServiceAccount, anthropicApiKey, lineChannelAccessToken, lineUserId, and mcpAuthToken. Replace the generated value before the first run.",
       removalPolicy: RemovalPolicy.RETAIN,
       generateSecretString: {
         secretStringTemplate: JSON.stringify({
@@ -98,7 +98,6 @@ class NotesPipelineStack extends Stack {
           lineChannelAccessToken: "",
           lineUserId: "",
           mcpAuthToken: "",
-          typesafeApiKey: "",
         }),
         generateStringKey: "generated",
       },
