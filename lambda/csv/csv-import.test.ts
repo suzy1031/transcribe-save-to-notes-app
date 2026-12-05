@@ -483,7 +483,7 @@ test("runCsvImport は S3 から CSV を取得し過去ノートと累計計算�
         processedKey: "csv_processed/amounts.csv",
         title: "2026-11-29_amounts",
         noteKey: "household_budget/2026-11-29_amounts.md",
-        skipped: false,
+        overwritten: false,
         rowCount: 10,
       },
     ],
@@ -521,7 +521,7 @@ test("runCsvImport は S3 から CSV を取得し過去ノートと累計計算�
   expect(pushedMessages[0]).toContain("obsidian://open?vault=ks-vault&file=household_budget%2F2026-11-29_amounts");
 });
 
-test("runCsvImport は同名ノートが既に存在する場合にスキップして LINE 通知し csv_processed/ へ移動する", async () => {
+test("runCsvImport は同名ノートが既に存在する場合に上書き更新して LINE 通知し csv_processed/ へ移動する", async () => {
   const s3Commands: unknown[] = [];
   const mockS3 = {
     send: vi.fn(async (command: unknown) => {
@@ -529,7 +529,7 @@ test("runCsvImport は同名ノートが既に存在する場合にスキップ�
       if (command instanceof GetObjectCommand) {
         return {
           Body: {
-            transformToString: async () => "金額,日付\n-500,2026/12/02\n",
+            transformToString: async () => "金額,日付,メモ,カテゴリー名\n-500,2026/12/02,,食費\n",
           },
         };
       }
@@ -576,14 +576,20 @@ test("runCsvImport は同名ノートが既に存在する場合にスキップ�
         processedKey: "csv_processed/amounts.csv",
         title: "2026-12-02_amounts",
         noteKey: "household_budget/2026-12-02_amounts.md",
-        skipped: true,
+        overwritten: true,
+        rowCount: 8,
       },
     ],
   });
-  expect(s3Commands.some((cmd) => cmd instanceof PutObjectCommand)).toBe(false);
+  const putCommand = s3Commands.find((cmd) => cmd instanceof PutObjectCommand) as PutObjectCommand;
+  expect(putCommand).toBeDefined();
+  expect(putCommand.input.Key).toBe("household_budget/2026-12-02_amounts.md");
+  const body = String(putCommand.input.Body);
+  expect(body).toContain("| -500 | 2026/12/02 |  | 食費 |");
+  expect(body).toContain("| -500 |  |  | 累計 合計 |");
   expect(s3Commands.some((cmd) => cmd instanceof CopyObjectCommand)).toBe(true);
   expect(s3Commands.some((cmd) => cmd instanceof DeleteObjectCommand)).toBe(true);
-  expect(pushedMessages[0]).toContain("スキップしました");
+  expect(pushedMessages[0]).toContain("同名ノートを上書き更新しました");
 });
 
 test("runCsvImport は CSV パース失敗時に csv_inbox/ から削除しない", async () => {
