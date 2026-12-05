@@ -2,13 +2,12 @@ import type { MonthSums } from "../../interfaces/csv.ts";
 import {
   AMOUNT_PATTERN,
   CASH_AMOUNT_COLUMN_INDEX,
-  CASH_CATEGORIES,
-  CASH_CATEGORY_COLUMN_INDEX,
   CASH_TOTAL_LABEL_COLUMN_INDEX,
   DATE_HEADER,
   DATE_PATTERN,
   DEBIT_CATEGORY,
   DEBIT_CATEGORY_COLUMN_INDEX,
+  SUMMARY_ROW_LABELS,
 } from "./const.ts";
 import { appendCumulativeRows, cumulativeMonth, earlierSheetTitles, sheetHasCumulativeMonth } from "./csv.ts";
 
@@ -101,6 +100,22 @@ export function rowDate(row: ReadonlyArray<unknown>, dateIndex: number): string 
 }
 
 /**
+ * 指定行が現金支払い明細であるかを判定する。
+ * D列（カテゴリー名）が「デビット支払い」以外の明細行を現金とみなす（C列のメモ内容は問わない）。
+ * ただし、合計・累計などのサマリー行や、D列が存在しない行は除外する。
+ * @param row 1 行分のセル配列
+ * @returns 現金支払い明細であれば `true`
+ */
+export function isCashRow(row: ReadonlyArray<string>): boolean {
+  if (row.length <= DEBIT_CATEGORY_COLUMN_INDEX) return false;
+  if (String(row[0] ?? "").trim() === "合計") return false;
+  if (row.slice(1).every((cell) => String(cell ?? "").trim() === "")) return false;
+
+  const debitCategory = String(row[DEBIT_CATEGORY_COLUMN_INDEX] ?? "").trim();
+  return debitCategory !== DEBIT_CATEGORY && !SUMMARY_ROW_LABELS.has(debitCategory);
+}
+
+/**
  * 指定された月（`YYYY-MM`）に該当する行の全体・デビット・現金の合計額を算出する。
  * @param rows シートの全行データ
  * @param month 集計対象月（`YYYY-MM`）
@@ -117,7 +132,7 @@ export function monthSums(rows: ReadonlyArray<ReadonlyArray<string>>, month: str
     if (amount === null) continue;
     sums.total += amount;
     if (String(row[DEBIT_CATEGORY_COLUMN_INDEX] ?? "").trim() === DEBIT_CATEGORY) sums.debit += amount;
-    if (CASH_CATEGORIES.has(String(row[CASH_CATEGORY_COLUMN_INDEX] ?? "").trim())) sums.cash += amount;
+    if (isCashRow(row)) sums.cash += amount;
   }
   return sums;
 }

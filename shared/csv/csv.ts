@@ -2,8 +2,6 @@ import path from "node:path";
 import type { FileLike } from "../../interfaces/csv.ts";
 import {
   CASH_AMOUNT_COLUMN_INDEX,
-  CASH_CATEGORIES,
-  CASH_CATEGORY_COLUMN_INDEX,
   CASH_TOTAL_LABEL,
   CASH_TOTAL_LABEL_COLUMN_INDEX,
   CUMULATIVE_CASH_LABEL,
@@ -20,6 +18,7 @@ import {
   cumulativeRow,
   dateColumnIndex,
   formatTotal,
+  isCashRow,
   monthSums,
   parseAmount,
   rowDate,
@@ -264,15 +263,15 @@ export function appendDebitTotalRow(rows: ReadonlyArray<ReadonlyArray<string>>):
 }
 
 /**
- * 「現金」「現金支払い」カテゴリの行を集計し、末尾に現金支払い合計行を追加した新しい 2 次元配列を返す。
+ * D列が「デビット支払い」以外の明細行（サマリー行を除く）を集計し、
+ * 末尾に現金支払い合計行を追加した新しい 2 次元配列を返す。
  * @param rows 行データ
  * @returns 現金支払い合計行が追加された新しい行データ
  */
 export function appendCashTotalRow(rows: ReadonlyArray<ReadonlyArray<string>>): string[][] {
   let sum = 0;
   for (const row of rows.slice(1)) {
-    const category = String(row[CASH_CATEGORY_COLUMN_INDEX] ?? "").trim();
-    if (!CASH_CATEGORIES.has(category)) continue;
+    if (!isCashRow(row)) continue;
     const parsed = parseAmount(row[CASH_AMOUNT_COLUMN_INDEX] ?? "");
     if (parsed === null) continue;
     sum += parsed;
