@@ -16,5 +16,13 @@ export const CUMULATIVE_TOTAL_LABEL = "累計 合計";
 export const CUMULATIVE_DEBIT_LABEL = "デビット 合計";
 export const CUMULATIVE_CASH_LABEL = "現金 合計";
 
+export const SUMMARY_ROW_LABELS = new Set([
+  DEBIT_TOTAL_LABEL,
+  CASH_TOTAL_LABEL,
+  CUMULATIVE_TOTAL_LABEL,
+  CUMULATIVE_DEBIT_LABEL,
+  CUMULATIVE_CASH_LABEL,
+]);
+
 export const DATE_HEADER = "日付";
 export const DATE_PATTERN = /^(\d{4})([-/])(\d{2})\2(\d{2})$/;
