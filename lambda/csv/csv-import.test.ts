@@ -11,6 +11,7 @@ import {
   appendCumulativeRows,
   appendDebitTotalRow,
   appendTotalRow,
+  decodeCsvBytes,
   earlierSheetTitles,
   isCsvFile,
   parseCsv,
@@ -25,6 +26,18 @@ import {
   extractCsvS3Targets,
   runCsvImport,
 } from "./csv-import.ts";
+
+test("decodeCsvBytes は UTF-8・UTF-8 BOM・Shift_JIS を自動判定してデコードする", () => {
+  expect(decodeCsvBytes(Buffer.from("金額,カテゴリー名\n-500,タバコ\n", "utf8"))).toBe(
+    "金額,カテゴリー名\n-500,タバコ\n",
+  );
+  expect(decodeCsvBytes(Buffer.from("\uFEFF金額,カテゴリー名\n-500,タバコ\n", "utf8"))).toBe(
+    "金額,カテゴリー名\n-500,タバコ\n",
+  );
+  // Shift_JIS: "-500,タバコ\n"
+  const sjis = Buffer.from([0x2d, 0x35, 0x30, 0x30, 0x2c, 0x83, 0x5e, 0x83, 0x6f, 0x83, 0x52, 0x0a]);
+  expect(decodeCsvBytes(sjis)).toBe("-500,タバコ\n");
+});
 
 test("parseCsv は引用符、カンマ、セル内改行、BOM、CRLFを読む", () => {
   const text = '\uFEFFname,note\r\n"a,b","line1\nline2"\r\nplain,"say ""hi"""\r\n';
@@ -349,6 +362,16 @@ test("weeklySheetTitle は明細日付が属する日曜始まり〜土曜終わ
       "2027-01-03",
     ),
   ).toBe("2026-12-27〜01-02");
+  expect(
+    weeklySheetTitle(
+      [
+        ["金額", "日付", "メモ", "カテゴリー名"],
+        ["-500", "2026/11/30", "", "タバコ"],
+        ["-700", "2026/11/01", "現金", "子ども娯楽"],
+      ],
+      "2026-12-05",
+    ),
+  ).toBe("2026-11-01〜11-30");
   expect(
     weeklySheetTitle(
       [

@@ -8,6 +8,7 @@ import {
   MAX_CSV_UPLOAD_BYTES,
   TOKYO_TIME_ZONE,
 } from "../../shared/const.ts";
+import { decodeCsvBytes } from "../../shared/csv/csv.ts";
 import { sanitizeErrorMessage } from "../../shared/sanitize-error.ts";
 import { settingsFromEnv } from "../../shared/settings.ts";
 
@@ -89,7 +90,7 @@ export function sanitizeCsvFilename(rawName: string | null | undefined, now: Dat
 interface NormalizedUploadRequest {
   method: string;
   headers: Record<string, string>;
-  rawBody: string;
+  bodyBuffer: Buffer;
 }
 
 function normalizeHeaderMap(headers: Record<string, unknown>): Record<string, string> {
@@ -110,29 +111,50 @@ function headersFromRequest(headers: Headers): Record<string, string> {
   return result;
 }
 
+function extractFromAwsEventWrapper(
+  parsed: unknown,
+  fallbackMethod: string,
+  fallbackHeaders?: Record<string, string>,
+): NormalizedUploadRequest | null {
+  if (!isRecord(parsed) || typeof parsed.body !== "string") {
+    return null;
+  }
+  const eventHeaders = isRecord(parsed.headers) ? normalizeHeaderMap(parsed.headers) : (fallbackHeaders ?? {});
+  const requestContext = isRecord(parsed.requestContext) ? parsed.requestContext : undefined;
+  const httpContext = requestContext && isRecord(requestContext.http) ? requestContext.http : undefined;
+  const eventMethod =
+    (httpContext && typeof httpContext.method === "string" && httpContext.method) ||
+    (typeof parsed.httpMethod === "string" && parsed.httpMethod) ||
+    fallbackMethod;
+  const bodyBuffer =
+    parsed.isBase64Encoded === true ? Buffer.from(parsed.body, "base64") : Buffer.from(parsed.body, "utf8");
+  return {
+    method: eventMethod,
+    headers: eventHeaders,
+    bodyBuffer,
+  };
+}
+
 async function normalizeUploadRequest(request: Request): Promise<NormalizedUploadRequest> {
   const directHeaders = headersFromRequest(request.headers);
-  const rawText = await request.text();
+
+  // Bun Lambda レイヤーは HttpEventV2 の isBase64Encoded ボディを UTF-8 変換して Shift_JIS 等を破壊するため、
+  // request.aws に添付された元のイベントから未変換の Base64 ボディを直接復元する
+  const awsEvent = (request as Request & { aws?: unknown }).aws;
+  const fromAwsProp = extractFromAwsEventWrapper(awsEvent, request.method, directHeaders);
+  if (fromAwsProp) {
+    return fromAwsProp;
+  }
+
+  const rawBuffer = Buffer.from(await request.arrayBuffer());
 
   // API Gateway HTTP API v2 イベントが JSON ボディとして直接渡された場合にアンラップする
-  if (!directHeaders.authorization && rawText.trim().startsWith("{")) {
+  if (!directHeaders.authorization && rawBuffer.length > 0 && rawBuffer[0] === 0x7b) {
     try {
-      const parsed: unknown = JSON.parse(rawText);
-      if (isRecord(parsed) && isRecord(parsed.headers) && typeof parsed.body === "string") {
-        const eventHeaders = normalizeHeaderMap(parsed.headers);
-        const requestContext = isRecord(parsed.requestContext) ? parsed.requestContext : undefined;
-        const httpContext = requestContext && isRecord(requestContext.http) ? requestContext.http : undefined;
-        const eventMethod =
-          (httpContext && typeof httpContext.method === "string" && httpContext.method) ||
-          (typeof parsed.httpMethod === "string" && parsed.httpMethod) ||
-          request.method;
-        const decodedBody =
-          parsed.isBase64Encoded === true ? Buffer.from(parsed.body, "base64").toString("utf8") : parsed.body;
-        return {
-          method: eventMethod,
-          headers: eventHeaders,
-          rawBody: decodedBody,
-        };
+      const parsed: unknown = JSON.parse(rawBuffer.toString("utf8"));
+      const fromJsonBody = extractFromAwsEventWrapper(parsed, request.method);
+      if (fromJsonBody) {
+        return fromJsonBody;
       }
     } catch {
       // JSON でない通常ボディはそのまま処理する
@@ -142,7 +164,7 @@ async function normalizeUploadRequest(request: Request): Promise<NormalizedUploa
   return {
     method: request.method,
     headers: directHeaders,
-    rawBody: rawText,
+    bodyBuffer: rawBuffer,
   };
 }
 
@@ -197,7 +219,7 @@ export function createCsvUploadFetchHandler({
       if (contentType.includes("application/json")) {
         let parsed: unknown;
         try {
-          parsed = JSON.parse(normalized.rawBody);
+          parsed = JSON.parse(normalized.bodyBuffer.toString("utf8"));
         } catch {
           return Response.json({ error: "Invalid JSON body" }, { status: 400 });
         }
@@ -209,7 +231,7 @@ export function createCsvUploadFetchHandler({
           rawFilename = parsed.filename;
         }
       } else {
-        csvContent = normalized.rawBody;
+        csvContent = decodeCsvBytes(normalized.bodyBuffer);
       }
 
       if (csvContent.trim() === "") {
