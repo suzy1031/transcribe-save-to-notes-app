@@ -39,8 +39,10 @@ import {
   DEFAULT_OBSIDIAN_CREDIT_CARD_BILL_FOLDER,
   DEFAULT_OBSIDIAN_DAILY_FOLDER,
   DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER,
+  DEFAULT_OBSIDIAN_INBOX_FOLDER,
   DEFAULT_OBSIDIAN_KINDLE_FOLDER,
   DEFAULT_OBSIDIAN_VAULT_NAME,
+  DEFAULT_TYPESAFE_MODEL,
 } from "../shared/const.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -88,7 +90,7 @@ class NotesPipelineStack extends Stack {
     const secret = new Secret(this, "Credentials", {
       secretName: "notes-pipeline/credentials",
       description:
-        "JSON with googleServiceAccount, anthropicApiKey, lineChannelAccessToken, lineUserId, and mcpAuthToken. Replace the generated value before the first run.",
+        "JSON with googleServiceAccount, anthropicApiKey, lineChannelAccessToken, lineUserId, mcpAuthToken, and typesafeApiKey. Replace the generated value before the first run.",
       removalPolicy: RemovalPolicy.RETAIN,
       generateSecretString: {
         secretStringTemplate: JSON.stringify({
@@ -96,6 +98,7 @@ class NotesPipelineStack extends Stack {
           lineChannelAccessToken: "",
           lineUserId: "",
           mcpAuthToken: "",
+          typesafeApiKey: "",
         }),
         generateStringKey: "generated",
       },
@@ -199,8 +202,12 @@ class NotesPipelineStack extends Stack {
       environment: {
         SECRET_ID: secret.secretArn,
         BEDROCK_REGION: this.region,
+        NOTES_BUCKET_NAME: notesBucket.bucketName,
+        OBSIDIAN_VAULT_NAME: DEFAULT_OBSIDIAN_VAULT_NAME,
         OBSIDIAN_DAILY_FOLDER: DEFAULT_OBSIDIAN_DAILY_FOLDER,
+        OBSIDIAN_INBOX_FOLDER: DEFAULT_OBSIDIAN_INBOX_FOLDER,
         CLAUDE_MODEL_ID: DEFAULT_CLAUDE_TRANSCRIBE_MODEL_ID,
+        TYPESAFE_MODEL: DEFAULT_TYPESAFE_MODEL,
         NOTES_INBOX_BUCKET_NAME: notesInboxBucket.bucketName,
         NOTES_INBOX_FOLDER_NAME: DEFAULT_NOTES_INBOX_FOLDER,
         NOTES_PROCESSED_FOLDER_NAME: DEFAULT_NOTES_PROCESSED_FOLDER,
@@ -209,6 +216,7 @@ class NotesPipelineStack extends Stack {
       },
     });
 
+    notesBucket.grantReadWrite(fn);
     notesInboxBucket.grantReadWrite(fn);
     notesInboxBucket.addEventNotification(EventType.OBJECT_CREATED, new LambdaDestination(fn), {
       prefix: `${DEFAULT_NOTES_INBOX_FOLDER}/`,
@@ -354,6 +362,23 @@ class NotesPipelineStack extends Stack {
     secret.grantRead(usageMcp);
     claudeUsage.grantReadWriteData(usageMcp);
 
+    const jevMcp = createBunFunction("JevMcp", {
+      functionName: "typesafe-jev-mcp",
+      entry: path.join(mcpDir, "jev/index.ts"),
+      memorySize: 256,
+      timeout: Duration.seconds(30),
+      reservedConcurrentExecutions: 1,
+      environment: {
+        SECRET_ID: secret.secretArn,
+        BEDROCK_REGION: this.region,
+        OBSIDIAN_DAILY_FOLDER: DEFAULT_OBSIDIAN_DAILY_FOLDER,
+        OBSIDIAN_INBOX_FOLDER: DEFAULT_OBSIDIAN_INBOX_FOLDER,
+        TYPESAFE_MODEL: DEFAULT_TYPESAFE_MODEL,
+      },
+    });
+
+    secret.grantRead(jevMcp);
+
     const csvUpload = createBunFunction("CsvUpload", {
       functionName: "csv-inbox-upload",
       entry: path.join(lambdaDir, "csv/csv-upload.ts"),
@@ -491,6 +516,14 @@ class NotesPipelineStack extends Stack {
         subdomainPrefix: "usage",
         fn: usageMcp,
         description: "Remote MCP endpoint URL for Claude weekly usage reports (requires Bearer token)",
+      });
+
+      mountMcpApi({
+        idPrefix: "JevMcp",
+        apiName: "typesafe-jev-mcp-api",
+        subdomainPrefix: "jev",
+        fn: jevMcp,
+        description: "Remote MCP endpoint URL for TypeSafe Jev note folder classification (requires Bearer token)",
       });
 
       mountMcpApi({
