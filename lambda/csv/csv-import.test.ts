@@ -375,22 +375,32 @@ test("earlierSheetTitles は同じ形式・ファイル名で今回より前の�
   ).toEqual(["2026-11-22〜11-28", "2026-11-15〜11-21"]);
 });
 
-test("rowsToMarkdownTable と parseMarkdownTable は2次元配列とMarkdownテーブルを相互変換する", () => {
+test("rowsToMarkdownTable と parseMarkdownTable は数値に三桁区切りカンマを付与し2次元配列へ戻せる", () => {
   const rows = [
     ["金額", "日付", "内容", "カテゴリー"],
     ["1200", "2026-11-15", "カフェ | ランチ", "デビット支払い"],
-    ["1200", "", "", "合計"],
+    ["-52551", "2026-11-16", "まとめ", "食費"],
+    ["1234.5", "2026-11-17", "小数", "日用品"],
+    ["-500", "", "", "合計"],
   ];
   const markdown = rowsToMarkdownTable(rows);
   expect(markdown).toBe(
     [
       "| 金額 | 日付 | 内容 | カテゴリー |",
       "| --- | --- | --- | --- |",
-      "| 1200 | 2026-11-15 | カフェ \\| ランチ | デビット支払い |",
-      "| 1200 |  |  | 合計 |",
+      "| 1,200 | 2026-11-15 | カフェ \\| ランチ | デビット支払い |",
+      "| -52,551 | 2026-11-16 | まとめ | 食費 |",
+      "| 1,234.5 | 2026-11-17 | 小数 | 日用品 |",
+      "| -500 |  |  | 合計 |",
     ].join("\n"),
   );
-  expect(parseMarkdownTable(markdown)).toEqual(rows);
+  expect(parseMarkdownTable(markdown)).toEqual([
+    ["金額", "日付", "内容", "カテゴリー"],
+    ["1,200", "2026-11-15", "カフェ | ランチ", "デビット支払い"],
+    ["-52,551", "2026-11-16", "まとめ", "食費"],
+    ["1,234.5", "2026-11-17", "小数", "日用品"],
+    ["-500", "", "", "合計"],
+  ]);
 });
 
 test("isCsvFile はcsv拡張子かtext/csvを受け、Googleスプレッドシートは除く", () => {
@@ -443,7 +453,7 @@ test("runCsvImport は S3 から CSV を取得し過去ノートと累計計算�
     "",
     "| 金額 | 日付 | メモ | カテゴリー名 |",
     "| --- | --- | --- | --- |",
-    "| -1000 | 2026/11/20 | 食費 | デビット支払い |",
+    "| -1,000 | 2026/11/20 | 食費 | デビット支払い |",
     "| -200 | 2026/11/20 | 現金 | 食費 |",
   ].join("\n");
 
@@ -534,12 +544,13 @@ test("runCsvImport は S3 から CSV を取得し過去ノートと累計計算�
   const body = String(putCommand.input.Body);
   expect(body).toContain('title: "2026-11-22〜11-28"');
   expect(body).toContain("  - household-budget");
-  expect(body).toContain("| -2283 |  |  |  |");
+  expect(body).toContain("| -1,440 | 2026/11/28 | 現金 | 食費 - ひとり |");
+  expect(body).toContain("| -2,283 |  |  |  |");
   expect(body).toContain("| -343 |  |  | デビット支払い合計 |");
-  expect(body).toContain("| -1940 |  |  | 現金支払い |");
-  expect(body).toContain("| -3483 |  |  | 累計 合計 |");
-  expect(body).toContain("| -1343 |  |  | デビット 合計 |");
-  expect(body).toContain("| -2140 |  |  | 現金 合計 |");
+  expect(body).toContain("| -1,940 |  |  | 現金支払い |");
+  expect(body).toContain("| -3,483 |  |  | 累計 合計 |");
+  expect(body).toContain("| -1,343 |  |  | デビット 合計 |");
+  expect(body).toContain("| -2,140 |  |  | 現金 合計 |");
 
   const copyCommand = s3Commands.find((cmd) => cmd instanceof CopyObjectCommand) as CopyObjectCommand;
   expect(copyCommand.input).toEqual({

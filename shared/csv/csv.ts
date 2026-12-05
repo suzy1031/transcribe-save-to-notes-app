@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { FileLike } from "../../interfaces/csv.ts";
 import {
+  AMOUNT_PATTERN,
   CASH_AMOUNT_COLUMN_INDEX,
   CASH_TOTAL_LABEL,
   CASH_TOTAL_LABEL_COLUMN_INDEX,
@@ -110,11 +111,19 @@ export function parseCsv(text: unknown): string[][] {
   return rows;
 }
 
-function escapeMarkdownCell(value: unknown): string {
-  return String(value ?? "")
+function formatNumericString(value: string): string {
+  if (!AMOUNT_PATTERN.test(value)) return value;
+  const [intPart, fracPart] = value.split(".");
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return fracPart !== undefined ? `${formattedInt}.${fracPart}` : formattedInt;
+}
+
+function escapeMarkdownCell(value: unknown, formatNumbers: boolean = false): string {
+  const escaped = String(value ?? "")
     .replace(/\r?\n/g, " ")
     .replace(/\|/g, "\\|")
     .trim();
+  return formatNumbers ? formatNumericString(escaped) : escaped;
 }
 
 function splitMarkdownTableRow(line: string): string[] {
@@ -138,6 +147,7 @@ function splitMarkdownTableRow(line: string): string[] {
 
 /**
  * 2 次元配列の行データを GFM / Obsidian Markdown テーブル文字列へ変換する。
+ * データ行の数値セルは三桁区切りのカンマ付きで出力する。
  * @param rows 1 行目をヘッダーとする 2 次元配列
  * @returns Markdown テーブル文字列
  */
@@ -145,13 +155,13 @@ export function rowsToMarkdownTable(rows: ReadonlyArray<ReadonlyArray<unknown>>)
   if (rows.length === 0) return "";
   const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
   if (width === 0) return "";
-  const formatRow = (row: ReadonlyArray<unknown>): string => {
-    const padded = Array.from({ length: width }, (_, index) => escapeMarkdownCell(row[index] ?? ""));
+  const formatRow = (row: ReadonlyArray<unknown>, formatNumbers: boolean): string => {
+    const padded = Array.from({ length: width }, (_, index) => escapeMarkdownCell(row[index] ?? "", formatNumbers));
     return `| ${padded.join(" | ")} |`;
   };
-  const header = formatRow(rows[0]);
+  const header = formatRow(rows[0], false);
   const separator = `| ${Array.from({ length: width }, () => "---").join(" | ")} |`;
-  const body = rows.slice(1).map(formatRow);
+  const body = rows.slice(1).map((row) => formatRow(row, true));
   return [header, separator, ...body].join("\n");
 }
 
