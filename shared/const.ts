@@ -8,6 +8,7 @@ export const DEFAULT_NOTES_PROCESSED_FOLDER = "notes_processed";
 
 export const DEFAULT_OBSIDIAN_VAULT_NAME = "ks-vault";
 export const DEFAULT_OBSIDIAN_DAILY_FOLDER = "00_daily_notes";
+export const DEFAULT_OBSIDIAN_INBOX_FOLDER = "01_inbox";
 export const DEFAULT_OBSIDIAN_SUMMARY_FOLDER = "daily_note_summaries";
 export const DEFAULT_OBSIDIAN_KINDLE_FOLDER = "kindle";
 export const DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER = "household_budget";
@@ -34,6 +35,9 @@ export const DEFAULT_CLAUDE_TRANSCRIBE_MODEL_ID = "claude-sonnet-5-5";
 export const DEFAULT_CLAUDE_WEEKLY_MODEL_ID = "claude-haiku-5-5";
 
 export const CLAUDE_API_URL = "https://api.anthropic.com/v1/messages";
+export const TYPESAFE_SYSTEM_ONE_URL = "https://api.typesafe.ai/v1/systemone";
+export const DEFAULT_TYPESAFE_MODEL = "jev-latest";
+export const JEV_MAX_BODY_CHARS = 1500;
 export const ANTHROPIC_OAUTH_TOKEN_URL = "https://api.anthropic.com/v1/oauth/token";
 export const ANTHROPIC_API_VERSION = "2023-06-01";
 export const ANTHROPIC_MCP_BETA_HEADER = "mcp-client-2025-11-20";
