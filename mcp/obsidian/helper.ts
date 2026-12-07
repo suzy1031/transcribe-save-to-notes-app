@@ -1,6 +1,5 @@
 import type { ListNotesParams, SaveNoteInput } from "../../interfaces/obsidian.ts";
 import { TRANSCRIBE_USER_PROMPT } from "../../shared/const.ts";
-import { KINDLE_SYSTEM_PROMPT, KINDLE_USER_PROMPT } from "../../shared/kindle/kindle-prompt.ts";
 import { wrapSummaryNotes } from "../../shared/summarize/summary-prompt.ts";
 import { SYSTEM_PROMPT } from "../../shared/transcribe/prompt.ts";
 import { createJsonRpcError, JSONRPC_INVALID_PARAMS } from "../jsonrpc.ts";
@@ -113,9 +112,6 @@ export function buildObsidianPromptResult(name: string, args: Record<string, unk
         : OBSIDIAN_WEEKLY_SUMMARY_SYSTEM_PROMPT;
       break;
     }
-    case "kindle_highlight_summary_prompt":
-      text = `${KINDLE_SYSTEM_PROMPT}\n\n${KINDLE_USER_PROMPT}`;
-      break;
     default:
       throw createJsonRpcError(JSONRPC_INVALID_PARAMS, `Unknown prompt: ${name}`);
   }

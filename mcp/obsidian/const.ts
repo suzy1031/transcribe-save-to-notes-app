@@ -120,11 +120,6 @@ export const OBSIDIAN_MCP_PROMPTS: ReadonlyArray<McpPromptDefinition> = [
       },
     ],
   },
-  {
-    name: "kindle_highlight_summary_prompt",
-    description: "Kindle スクリーンショットのハイライト判定・大文字抜粋および箇条書き補足ルール",
-    arguments: [],
-  },
 ];
 
 export const OBSIDIAN_WEEKLY_SUMMARY_SYSTEM_PROMPT = `あなたは優秀なナレッジマネージャーです。

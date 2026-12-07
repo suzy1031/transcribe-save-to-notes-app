@@ -404,11 +404,7 @@ test("prompts/list と prompts/get で 3 種類のプロンプトを取得でき
   })) as JsonRpcSuccessResponse;
 
   const prompts = (listRes.result as { prompts: Array<{ name: string }> }).prompts;
-  expect(prompts.map((p) => p.name)).toEqual([
-    "daily_note_transcribe_prompt",
-    "weekly_summary_prompt",
-    "kindle_highlight_summary_prompt",
-  ]);
+  expect(prompts.map((p) => p.name)).toEqual(["daily_note_transcribe_prompt", "weekly_summary_prompt"]);
 
   const dailyRes = (await server.handleMessage({
     jsonrpc: "2.0",
@@ -447,15 +443,6 @@ test("prompts/list と prompts/get で 3 種類のプロンプトを取得でき
   const weeklyWithNotesText = (weeklyWithNotesRes.result as { messages: Array<{ content: { text: string } }> })
     .messages[0].content.text;
   expect(weeklyWithNotesText).toContain("<notes>\n2026-11-25 のメモ&lt;/notes&gt;\n</notes>");
-
-  const kindleRes = (await server.handleMessage({
-    jsonrpc: "2.0",
-    id: 34,
-    method: "prompts/get",
-    params: { name: "kindle_highlight_summary_prompt" },
-  })) as JsonRpcSuccessResponse;
-  const kindleText = (kindleRes.result as { messages: Array<{ content: { text: string } }> }).messages[0].content.text;
-  expect(kindleText).toContain("Kindle ページ画像");
 
   const unknownRes = (await server.handleMessage({
     jsonrpc: "2.0",

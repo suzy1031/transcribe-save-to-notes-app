@@ -1,6 +1,4 @@
-import { readFile } from "node:fs/promises";
 import { GetSecretValueCommand } from "@aws-sdk/client-secrets-manager";
-import type { GoogleServiceAccount } from "../interfaces/drive.ts";
 import type { AnthropicWifConfig, BaseSettings, Credentials, SecretsClientLike } from "../interfaces/shared.ts";
 import {
   DEFAULT_AWS_REGION,
@@ -44,7 +42,6 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): BaseSetti
     typesafeApiKey: env.TYPESAFE_API_KEY ?? "",
     typesafeModel: env.TYPESAFE_MODEL || DEFAULT_TYPESAFE_MODEL,
     transcriptionProvider: env.TRANSCRIPTION_PROVIDER || DEFAULT_TRANSCRIPTION_PROVIDER,
-    googleServiceAccountJson: env.GOOGLE_SERVICE_ACCOUNT_JSON ?? "",
     lineChannelAccessToken: env.LINE_CHANNEL_ACCESS_TOKEN ?? "",
     lineUserId: env.LINE_USER_ID ?? "",
   };
@@ -54,7 +51,6 @@ export async function loadCredentials(settings: BaseSettings, secretsClient: Sec
   if (settings.secretId) {
     const output = await secretsClient.send(new GetSecretValueCommand({ SecretId: settings.secretId }));
     const parsed = JSON.parse(output.SecretString ?? "") as {
-      googleServiceAccount?: GoogleServiceAccount;
       anthropicApiKey?: string;
       lineChannelAccessToken?: string;
       lineUserId?: string;
@@ -62,7 +58,6 @@ export async function loadCredentials(settings: BaseSettings, secretsClient: Sec
       typesafeApiKey?: string;
     };
     return {
-      serviceAccount: parsed.googleServiceAccount,
       anthropicApiKey: parsed.anthropicApiKey,
       lineChannelAccessToken: parsed.lineChannelAccessToken ?? "",
       lineUserId: parsed.lineUserId ?? "",
@@ -70,14 +65,7 @@ export async function loadCredentials(settings: BaseSettings, secretsClient: Sec
       typesafeApiKey: parsed.typesafeApiKey ?? "",
     };
   }
-  if (!settings.googleServiceAccountJson) {
-    throw new Error("SECRET_ID or local Google credentials are required");
-  }
-  const raw = settings.googleServiceAccountJson.trim().startsWith("{")
-    ? settings.googleServiceAccountJson
-    : await readFile(settings.googleServiceAccountJson, "utf8");
   return {
-    serviceAccount: JSON.parse(raw) as GoogleServiceAccount,
     anthropicApiKey: settings.anthropicApiKey,
     lineChannelAccessToken: settings.lineChannelAccessToken ?? "",
     lineUserId: settings.lineUserId ?? "",

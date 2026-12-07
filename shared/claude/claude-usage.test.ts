@@ -135,7 +135,6 @@ test("formatWeeklyUsage は週合計と関数別の推定額を日本円・ド�
     byFunction: {
       index: { callCount: 5, estimatedUsd: 0.06377 },
       weekly: { callCount: 1, estimatedUsd: 0.00128 },
-      kindle: { callCount: 10, estimatedUsd: 0.1357 },
     },
   };
 
@@ -147,7 +146,6 @@ test("formatWeeklyUsage は週合計と関数別の推定額を日本円・ド�
       "16回 / 入力 75,892 / 出力 7,329 tok",
       "- index: 約9.9円 ($0.064 / 5回)",
       "- weekly: 約0.2円 ($0.001 / 1回)",
-      "- kindle: 約21.0円 ($0.136 / 10回)",
     ].join("\n"),
   );
 
@@ -159,7 +157,6 @@ test("formatWeeklyUsage は週合計と関数別の推定額を日本円・ド�
       "16回 / 入力 75,892 / 出力 7,329 tok",
       "- index: $0.064 (5回)",
       "- weekly: $0.001 (1回)",
-      "- kindle: $0.136 (10回)",
     ].join("\n"),
   );
 
@@ -224,17 +221,5 @@ test("callClaudeMessages は成功時だけ利用量を記録する", async () =
     fetchImpl: claudeResponse({ input_tokens: 8 }, { model: "claude-haiku-5-5" }),
     recordUsage: async (input) => calls.push(input),
   });
-
-  await callClaudeMessages({
-    apiKey: "key",
-    modelId: "claude-sonnet-5-5",
-    maxTokens: 1024,
-    system: "sys",
-    messages: [{ role: "user", content: "kindle" }],
-    functionName: "kindle",
-    errorPrefix: "Claude kindle failed",
-    fetchImpl: claudeResponse({ input_tokens: 9 }, { model: "claude-sonnet-5-5" }),
-    recordUsage: async (input) => calls.push(input),
-  });
-  expect((calls.slice(1) as RecordWeeklyUsageOptions[]).map((call) => call.functionName)).toEqual(["weekly", "kindle"]);
+  expect((calls.slice(1) as RecordWeeklyUsageOptions[]).map((call) => call.functionName)).toEqual(["weekly"]);
 });

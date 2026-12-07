@@ -1,8 +1,6 @@
 export const TOKYO_TIME_ZONE = "Asia/Tokyo";
 export const DEFAULT_AWS_REGION = "ap-northeast-1";
 
-export const INBOX_FOLDER_NAME = "00_notes_inbox";
-export const PROCESSED_DRIVE_FOLDER_NAME = "01_processed";
 export const DEFAULT_NOTES_INBOX_FOLDER = "notes_inbox";
 export const DEFAULT_NOTES_PROCESSED_FOLDER = "notes_processed";
 
@@ -14,9 +12,8 @@ export const DEFAULT_OBSIDIAN_KINDLE_FOLDER = "kindle";
 export const DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER = "household_budget";
 export const DEFAULT_OBSIDIAN_CREDIT_CARD_BILL_FOLDER = "credit_card_bill";
 
-export const DEFAULT_KINDLE_DRIVE_PARENT = "kindle";
-export const DEFAULT_KINDLE_BOOK_PREFIX = "kindle_";
-export const DEFAULT_KINDLE_PROCESSED_FOLDER = "processed";
+export const DEFAULT_KINDLE_HIGHLIGHTS_PER_RUN = 3;
+export const DEFAULT_KINDLE_HIGHLIGHTS_STATE_FILE = ".notified-highlights.json";
 
 export const DEFAULT_CSV_INBOX_FOLDER = "csv_inbox";
 export const DEFAULT_CSV_PROCESSED_FOLDER = "csv_processed";

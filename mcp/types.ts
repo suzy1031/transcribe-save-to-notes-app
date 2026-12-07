@@ -1,5 +1,4 @@
 import type { GetWeeklyUsageOptions, RecordWeeklyUsageOptions, WeeklyUsageItem } from "../interfaces/claude.ts";
-import type { DriveClient } from "../interfaces/drive.ts";
 import type { LineClient } from "../interfaces/line.ts";
 import type { ObsidianClient } from "../interfaces/obsidian.ts";
 import type { SecretsClientLike } from "../interfaces/shared.ts";
@@ -87,11 +86,6 @@ export interface McpGetPromptResult {
 export interface CreateObsidianMcpServerOptions {
   obsidian: ObsidianClient;
   vaultName?: string;
-}
-
-export interface CreateDriveMcpServerOptions {
-  drive?: DriveClient;
-  resolveDrive?: () => Promise<DriveClient>;
 }
 
 export interface CreateLineMcpServerOptions {
