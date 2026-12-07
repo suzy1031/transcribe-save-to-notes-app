@@ -17,6 +17,8 @@ export const DEFAULT_OBSIDIAN_CREDIT_CARD_BILL_FOLDER = "credit_card_bill";
 export const DEFAULT_KINDLE_DRIVE_PARENT = "kindle";
 export const DEFAULT_KINDLE_BOOK_PREFIX = "kindle_";
 export const DEFAULT_KINDLE_PROCESSED_FOLDER = "processed";
+export const DEFAULT_KINDLE_HIGHLIGHTS_PER_RUN = 3;
+export const DEFAULT_KINDLE_HIGHLIGHTS_STATE_FILE = ".notified-highlights.json";
 
 export const DEFAULT_CSV_INBOX_FOLDER = "csv_inbox";
 export const DEFAULT_CSV_PROCESSED_FOLDER = "csv_processed";
