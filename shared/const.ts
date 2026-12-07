@@ -9,6 +9,7 @@ export const DEFAULT_OBSIDIAN_DAILY_FOLDER = "00_daily_notes";
 export const DEFAULT_OBSIDIAN_INBOX_FOLDER = "01_inbox";
 export const DEFAULT_OBSIDIAN_SUMMARY_FOLDER = "daily_note_summaries";
 export const DEFAULT_OBSIDIAN_KINDLE_FOLDER = "kindle";
+export const DEFAULT_OBSIDIAN_RECIPES_FOLDER = "recipes";
 export const DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER = "household_budget";
 export const DEFAULT_OBSIDIAN_CREDIT_CARD_BILL_FOLDER = "credit_card_bill";
 
