@@ -41,6 +41,7 @@ iOS ショートカット等から専用 S3 バケットへアップロードさ
 | **家計簿 CSV 取り込み** | `csv-spreadsheet-import`<br>(`CsvImport`) | `lambda/csv/csv-import.ts` | S3 Event (`OBJECT_CREATED`)<br>`CsvInboxBucket/csv_inbox/*.csv` | なし | `CsvInboxBucket` の家計簿 CSV を AI なしで直接パースし、同月の過去ノートを参照して各種合計・月次累計付きの Markdown テーブルへ整形。Obsidian S3 Vault（`household_budget`）へ保存後 `csv_processed/` へ移動し、結果を LINE 通知する |
 | **クレカ明細 PDF アップロード** | `credit-card-bill-upload`<br>(`CreditCardBillUpload`) | `lambda/credit-card-bill/credit-card-bill-upload.ts` | HTTP API (`POST /`)<br>`credit-card-upload.<domain>` | なし | iOS ショートカット等から Bearer 認証付きでクレジットカード請求明細 PDF を受け取り、`CreditCardBillInboxBucket` の `credit_card_bill_inbox/` へ保存して即座に `202 Accepted` を返す |
 | **クレカ明細 PDF 取り込み** | `credit-card-bill-import`<br>(`CreditCardBillImport`) | `lambda/credit-card-bill/credit-card-bill-import.ts` | S3 Event (`OBJECT_CREATED`)<br>`CreditCardBillInboxBucket/credit_card_bill_inbox/*.pdf` | なし | `CreditCardBillInboxBucket` の請求明細 PDF を AI なしで直接パースし、利用日・利用店名・利用金額の Markdown テーブルを Obsidian S3 Vault（`credit_card_bill/YYYY-MM.md`）へ上書き保存。処理済みフォルダ（`credit_card_bill_processed/`）へ移動し、LINE 通知する |
+| **勉強時間記録** | `study-time-record`<br>(`StudyRecord`) | `lambda/study/study-record.ts` | HTTP API (`POST /`)<br>`study-record.<domain>` | なし | iOS ショートカット等から Bearer 認証付きで日付と学習時間（0.5〜5.0h、0.5 刻み）を受け取り、Obsidian S3 Vault の月次記録（`02_study/YYYY-MM-rec.md`、同日加算・テーブル・Mermaid グラフ付き）と累計（`02_study/total.md`）を更新して結果を JSON 返却する |
 
 ## Windows タスクスケジューラ（ローカル実行）
 
