@@ -109,13 +109,18 @@ test("callClaudeMessages はエラー時に機密情報をマスクして例外�
 test("callClaudeMessages は mcpServers 指定時に anthropic-beta と mcp_servers / mcp_toolset を送信する", async () => {
   const requests: Array<{ headers: Headers; body: Record<string, unknown> }> = [];
   const mcpServers = buildMcpServerDefinitions({
-    domains: ["obsidian", "drive"],
+    domains: ["obsidian", "line"],
     authToken: "mcp-secret",
   });
 
   expect(mcpServers).toEqual([
     { type: "url", url: "https://obsidian.infra-practice.jp/", name: "obsidian-s3", authorization_token: "mcp-secret" },
-    { type: "url", url: "https://drive.infra-practice.jp/", name: "google-drive", authorization_token: "mcp-secret" },
+    {
+      type: "url",
+      url: "https://line.infra-practice.jp/",
+      name: "line-notification",
+      authorization_token: "mcp-secret",
+    },
   ]);
 
   const text = await callClaudeMessages({
@@ -149,7 +154,7 @@ test("callClaudeMessages は mcpServers 指定時に anthropic-beta と mcp_serv
   expect(requests[0].body.mcp_servers).toEqual(mcpServers);
   expect(requests[0].body.tools).toEqual([
     { type: "mcp_toolset", mcp_server_name: "obsidian-s3" },
-    { type: "mcp_toolset", mcp_server_name: "google-drive" },
+    { type: "mcp_toolset", mcp_server_name: "line-notification" },
   ]);
 });
 

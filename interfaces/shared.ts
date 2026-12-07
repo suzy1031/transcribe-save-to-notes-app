@@ -1,5 +1,4 @@
 import type { GetSecretValueCommand } from "@aws-sdk/client-secrets-manager";
-import type { GoogleServiceAccount } from "./drive.ts";
 
 export interface SecretsClientLike {
   send(command: GetSecretValueCommand): Promise<{ SecretString?: string }>;
@@ -30,13 +29,11 @@ export interface BaseSettings {
   typesafeApiKey: string;
   typesafeModel: string;
   transcriptionProvider: string;
-  googleServiceAccountJson: string;
   lineChannelAccessToken: string;
   lineUserId: string;
 }
 
 export interface Credentials {
-  serviceAccount?: GoogleServiceAccount;
   anthropicApiKey?: string;
   lineChannelAccessToken: string;
   lineUserId: string;

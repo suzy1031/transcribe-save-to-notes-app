@@ -17,14 +17,6 @@ iOS ショートカット等から専用 S3 バケットへアップロードさ
 | Prompt | `daily_note_transcribe_prompt` | 手書きノート文字起こしおよび Obsidian Flavored Markdown 整形ルール |
 | Prompt | `weekly_summary_prompt` | 1 週間分のデイリーノートから週次サマリーを作成するプロンプト |
 
-### Google Drive (`google-drive-mcp`)
-
-| 種別 | 名前 | 概要 |
-| :--- | :--- | :--- |
-| Tool | `drive_list_inbox_files` | 指定フォルダ（`images` / `csv`）内の未処理ファイル一覧を取得 |
-| Tool | `drive_download_file` | 指定した `fileId` のファイル内容を `base64`（画像等）または `utf8`（CSV 等）でダウンロード |
-| Tool | `drive_mark_as_processed` | 処理済みファイルを移動先フォルダへ移動し、任意で `appProperties` に保存先ノートキーを記録 |
-
 ### LINE 通知 (`line-notification-mcp`)
 
 | 種別 | 名前 | 概要 |

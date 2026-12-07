@@ -1,8 +1,6 @@
 export const TOKYO_TIME_ZONE = "Asia/Tokyo";
 export const DEFAULT_AWS_REGION = "ap-northeast-1";
 
-export const INBOX_FOLDER_NAME = "00_notes_inbox";
-export const PROCESSED_DRIVE_FOLDER_NAME = "01_processed";
 export const DEFAULT_NOTES_INBOX_FOLDER = "notes_inbox";
 export const DEFAULT_NOTES_PROCESSED_FOLDER = "notes_processed";
 

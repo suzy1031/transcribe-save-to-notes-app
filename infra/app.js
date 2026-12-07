@@ -291,20 +291,6 @@ class NotesPipelineStack extends Stack {
     secret.grantRead(obsidianMcp);
     notesBucket.grantReadWrite(obsidianMcp);
 
-    const driveMcp = createBunFunction("DriveMcp", {
-      functionName: "google-drive-mcp",
-      entry: path.join(mcpDir, "drive/index.ts"),
-      memorySize: 256,
-      timeout: Duration.seconds(30),
-      reservedConcurrentExecutions: 1,
-      environment: {
-        SECRET_ID: secret.secretArn,
-        BEDROCK_REGION: this.region,
-      },
-    });
-
-    secret.grantRead(driveMcp);
-
     const lineMcp = createBunFunction("LineMcp", {
       functionName: "line-notification-mcp",
       entry: path.join(mcpDir, "line/index.ts"),
@@ -465,14 +451,6 @@ class NotesPipelineStack extends Stack {
         subdomainPrefix: "obsidian",
         fn: obsidianMcp,
         description: "Remote MCP endpoint URL for Obsidian S3 Vault (requires Bearer token)",
-      });
-
-      mountMcpApi({
-        idPrefix: "DriveMcp",
-        apiName: "google-drive-mcp-api",
-        subdomainPrefix: "drive",
-        fn: driveMcp,
-        description: "Remote MCP endpoint URL for Google Drive (requires Bearer token)",
       });
 
       mountMcpApi({
