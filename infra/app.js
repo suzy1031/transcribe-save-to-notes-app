@@ -35,6 +35,7 @@ import {
   DEFAULT_OBSIDIAN_DAILY_FOLDER,
   DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER,
   DEFAULT_OBSIDIAN_INBOX_FOLDER,
+  DEFAULT_OBSIDIAN_STUDY_FOLDER,
   DEFAULT_OBSIDIAN_VAULT_NAME,
   DEFAULT_TYPESAFE_MODEL,
 } from "../shared/const.ts";
@@ -389,6 +390,24 @@ class NotesPipelineStack extends Stack {
     secret.grantRead(creditCardBillUpload);
     creditCardBillInboxBucket.grantPut(creditCardBillUpload);
 
+    const studyRecord = createBunFunction("StudyRecord", {
+      functionName: "study-time-record",
+      entry: path.join(lambdaDir, "study/study-record.ts"),
+      memorySize: 256,
+      timeout: Duration.seconds(30),
+      reservedConcurrentExecutions: 1,
+      environment: {
+        SECRET_ID: secret.secretArn,
+        BEDROCK_REGION: this.region,
+        NOTES_BUCKET_NAME: notesBucket.bucketName,
+        OBSIDIAN_VAULT_NAME: DEFAULT_OBSIDIAN_VAULT_NAME,
+        OBSIDIAN_STUDY_FOLDER: DEFAULT_OBSIDIAN_STUDY_FOLDER,
+      },
+    });
+
+    secret.grantRead(studyRecord);
+    notesBucket.grantReadWrite(studyRecord);
+
     const mcpRootDomain = process.env.MCP_DOMAIN_NAME || this.node.tryGetContext("mcpDomainName") || "";
     const mcpHostedZoneId = process.env.MCP_HOSTED_ZONE_ID || this.node.tryGetContext("mcpHostedZoneId") || "";
     const mcpCertificateArn = process.env.MCP_CERTIFICATE_ARN || this.node.tryGetContext("mcpCertificateArn") || "";
@@ -499,6 +518,14 @@ class NotesPipelineStack extends Stack {
         subdomainPrefix: "credit-card-upload",
         fn: creditCardBillUpload,
         description: "Credit card bill PDF upload endpoint URL for iOS Shortcuts (requires Bearer token)",
+      });
+
+      mountMcpApi({
+        idPrefix: "StudyRecord",
+        apiName: "study-time-record-api",
+        subdomainPrefix: "study-record",
+        fn: studyRecord,
+        description: "Study time record endpoint URL for iOS Shortcuts (requires Bearer token)",
       });
     }
 
