@@ -9,7 +9,6 @@ function createFakeDriveClient() {
     ["00_notes_inbox", "folder-inbox"],
     ["01_processed", "folder-processed"],
     ["csv_inbox", "folder-csv"],
-    ["kindle", "folder-kindle"],
   ]);
   const movedCalls: Array<{ fileId: string; addParentId: string; removeParentId: string }> = [];
   const moveToProcessedCalls: Array<{
@@ -22,13 +21,6 @@ function createFakeDriveClient() {
   const filesByFolder = new Map<string, DriveFile[]>([
     ["folder-inbox", [{ id: "img-1", name: "scan1.png", mimeType: "image/png" }]],
     ["folder-csv", [{ id: "csv-1", name: "amounts.csv", mimeType: "text/csv" }]],
-    [
-      "folder-kindle",
-      [
-        { id: "book-1", name: "kindle_Clean_Code", mimeType: "application/vnd.google-apps.folder" },
-        { id: "other-1", name: "misc", mimeType: "application/vnd.google-apps.folder" },
-      ],
-    ],
   ]);
 
   const fileContents = new Map<string, Buffer>([
@@ -60,9 +52,6 @@ function createFakeDriveClient() {
     },
     async listChildFolders(parentId) {
       return (filesByFolder.get(parentId) ?? []).filter((f) => f.mimeType === "application/vnd.google-apps.folder");
-    },
-    async listKindleBookFolders(parentId, prefix = "kindle_") {
-      return (await this.listChildFolders(parentId)).filter((f) => f.name.startsWith(prefix));
     },
     async ensureChildFolder(_parentId, name) {
       return `child-${name}`;
@@ -107,7 +96,7 @@ test("initialize と tools/list で Google Drive MCP の 3 ツールを返す", 
   ]);
 });
 
-test("drive_list_inbox_files は images / csv / kindle の一覧を返す", async () => {
+test("drive_list_inbox_files は images / csv の一覧を返す", async () => {
   const { client } = createFakeDriveClient();
   const server = createDriveMcpServer({ drive: client });
 
@@ -133,18 +122,6 @@ test("drive_list_inbox_files は images / csv / kindle の一覧を返す", asyn
     folderId: "folder-csv",
     folderType: "csv",
     files: [{ id: "csv-1", name: "amounts.csv", mimeType: "text/csv" }],
-  });
-
-  const kindleRes = (await server.handleMessage({
-    jsonrpc: "2.0",
-    id: 5,
-    method: "tools/call",
-    params: { name: "drive_list_inbox_files", arguments: { folderType: "kindle" } },
-  })) as JsonRpcSuccessResponse;
-  expect(JSON.parse((kindleRes.result as McpToolCallResult).content[0].text)).toEqual({
-    folderId: "folder-kindle",
-    folderType: "kindle",
-    folders: [{ id: "book-1", name: "kindle_Clean_Code", mimeType: "application/vnd.google-apps.folder" }],
   });
 });
 

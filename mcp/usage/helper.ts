@@ -54,11 +54,8 @@ export function parseRecordWeeklyArgs(args: Record<string, unknown>): {
   };
 } {
   const functionName = optionalString(args, "functionName");
-  if (!functionName || !["index", "weekly", "kindle"].includes(functionName)) {
-    throw createJsonRpcError(
-      JSONRPC_INVALID_PARAMS,
-      "Missing or invalid functionName (expected index, weekly, or kindle)",
-    );
+  if (!functionName || !["index", "weekly"].includes(functionName)) {
+    throw createJsonRpcError(JSONRPC_INVALID_PARAMS, "Missing or invalid functionName (expected index or weekly)");
   }
   const modelId = optionalString(args, "modelId");
   if (!modelId) {

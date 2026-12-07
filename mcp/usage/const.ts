@@ -38,8 +38,8 @@ export const USAGE_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
       properties: {
         functionName: {
           type: "string",
-          enum: ["index", "weekly", "kindle"],
-          description: "呼び出し元の機能区分（index / weekly / kindle）",
+          enum: ["index", "weekly"],
+          description: "呼び出し元の機能区分（index / weekly）",
         },
         modelId: { type: "string", description: "使用した Claude モデル ID" },
         inputTokens: { type: "number", description: "入力トークン数" },

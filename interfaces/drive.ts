@@ -36,6 +36,5 @@ export interface DriveClient {
     craftDocumentId: string;
   }): Promise<void>;
   listChildFolders(parentId: string): Promise<DriveFile[]>;
-  listKindleBookFolders(parentId: string, prefix?: string): Promise<DriveFile[]>;
   ensureChildFolder(parentId: string, name: string): Promise<string>;
 }

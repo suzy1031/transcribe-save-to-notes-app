@@ -7,14 +7,13 @@ export const DRIVE_MCP_SERVER_VERSION = "1.0.0";
 export const DRIVE_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "drive_list_inbox_files",
-    description:
-      "指定フォルダ（images: 00_notes_inbox / csv: csv_inbox / kindle: kindle_* フォルダ一覧）内の未処理ファイル・フォルダ一覧を取得します。",
+    description: "指定フォルダ（images: 00_notes_inbox / csv: csv_inbox）内の未処理ファイル一覧を取得します。",
     inputSchema: {
       type: "object",
       properties: {
         folderType: {
           type: "string",
-          enum: ["images", "csv", "kindle"],
+          enum: ["images", "csv"],
           description: "取得対象の種類（省略時は images）",
         },
         folderName: {

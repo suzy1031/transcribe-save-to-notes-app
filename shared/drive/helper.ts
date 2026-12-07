@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { DriveFile, FolderResolution } from "../../interfaces/drive.ts";
-import { DEFAULT_KINDLE_BOOK_PREFIX, IMAGE_MIME_JPEG, IMAGE_MIME_PNG } from "../const.ts";
+import { IMAGE_MIME_JPEG, IMAGE_MIME_PNG } from "../const.ts";
 import { parseApiErrorDetail, sanitizeErrorMessage } from "../sanitize-error.ts";
 import { DRIVE_API, FOLDER_MIME, IMAGE_EXTENSIONS } from "./const.ts";
 
@@ -70,19 +70,4 @@ export function resolveUniqueFolder(files: ReadonlyArray<DriveFile>, name: strin
     return { ok: false, count: matches.length };
   }
   return { ok: true, id: matches[0].id };
-}
-
-/**
- * フォルダ一覧から Kindle 書籍フォルダ（指定プレフィックスで始まるフォルダ）のみを抽出する。
- * @param folders フォルダ一覧
- * @param prefix フォルダ名プレフィックス（デフォルトは `kindle_`）
- * @returns 条件に一致するフォルダの配列
- */
-export function filterKindleBookFolders<T extends { name?: string; mimeType?: string }>(
-  folders: ReadonlyArray<T>,
-  prefix: string = DEFAULT_KINDLE_BOOK_PREFIX,
-): T[] {
-  return folders.filter(
-    (folder) => folder.mimeType === FOLDER_MIME && typeof folder.name === "string" && folder.name.startsWith(prefix),
-  );
 }

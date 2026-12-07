@@ -1,6 +1,6 @@
 # transcribe-save-to-notes-app
 
-iOS ショートカット等から専用 S3 バケットへアップロードされた手書きノート画像・家計簿 CSV（S3 イベント駆動）や、Google Drive 上の Kindle スクリーンショットを Claude API とリモート MCP サーバー経由で処理し、S3 バックエンドの Obsidian Vault への保存や LINE 通知を行う自動化パイプラインです。
+iOS ショートカット等から専用 S3 バケットへアップロードされた手書きノート画像・家計簿 CSV・クレジットカード請求明細 PDF（S3 イベント駆動）を処理し、S3 バックエンドの Obsidian Vault への保存や LINE 通知を行う自動化パイプラインです。
 
 ## MCP 一覧
 
@@ -16,13 +16,12 @@ iOS ショートカット等から専用 S3 バケットへアップロードさ
 | Resource Template | `obsidian://note/{key}` | S3 上の Obsidian Vault に保存されている Markdown ノート本文（frontmatter 除去済み） |
 | Prompt | `daily_note_transcribe_prompt` | 手書きノート文字起こしおよび Obsidian Flavored Markdown 整形ルール |
 | Prompt | `weekly_summary_prompt` | 1 週間分のデイリーノートから週次サマリーを作成するプロンプト |
-| Prompt | `kindle_highlight_summary_prompt` | Kindle スクリーンショットのハイライト判定・大文字抜粋および箇条書き補足ルール |
 
 ### Google Drive (`google-drive-mcp`)
 
 | 種別 | 名前 | 概要 |
 | :--- | :--- | :--- |
-| Tool | `drive_list_inbox_files` | 指定フォルダ（`images` / `csv` / `kindle`: `kindle_*`）内の未処理ファイル・フォルダ一覧を取得 |
+| Tool | `drive_list_inbox_files` | 指定フォルダ（`images` / `csv`）内の未処理ファイル一覧を取得 |
 | Tool | `drive_download_file` | 指定した `fileId` のファイル内容を `base64`（画像等）または `utf8`（CSV 等）でダウンロード |
 | Tool | `drive_mark_as_processed` | 処理済みファイルを移動先フォルダへ移動し、任意で `appProperties` に保存先ノートキーを記録 |
 
@@ -37,7 +36,7 @@ iOS ショートカット等から専用 S3 バケットへアップロードさ
 | 種別 | 名前 / URI | 概要 |
 | :--- | :--- | :--- |
 | Tool | `usage_get_weekly_report` | DynamoDB から今週（または指定 ISO 週）の Claude API 利用量と USD/JPY レートを取得し、円換算付きレポートを返却 |
-| Tool | `usage_record_weekly` | 機能区分（`index` / `weekly` / `kindle`）ごとの Claude API トークン使用量を DynamoDB の週次集計レコードに加算記録 |
+| Tool | `usage_record_weekly` | 機能区分（`index` / `weekly`）ごとの Claude API トークン使用量を DynamoDB の週次集計レコードに加算記録 |
 | Resource | `usage://claude/weekly` | 今週の Claude API 利用回数・トークン数・推定料金（USD / JPY）レポート |
 
 ## Lambda 一覧
@@ -50,7 +49,6 @@ iOS ショートカット等から専用 S3 バケットへアップロードさ
 | **家計簿 CSV 取り込み** | `csv-spreadsheet-import`<br>(`CsvImport`) | `lambda/csv/csv-import.ts` | S3 Event (`OBJECT_CREATED`)<br>`CsvInboxBucket/csv_inbox/*.csv` | なし | `CsvInboxBucket` の家計簿 CSV を AI なしで直接パースし、同月の過去ノートを参照して各種合計・月次累計付きの Markdown テーブルへ整形。Obsidian S3 Vault（`household_budget`）へ保存後 `csv_processed/` へ移動し、結果を LINE 通知する |
 | **クレカ明細 PDF アップロード** | `credit-card-bill-upload`<br>(`CreditCardBillUpload`) | `lambda/credit-card-bill/credit-card-bill-upload.ts` | HTTP API (`POST /`)<br>`credit-card-upload.<domain>` | なし | iOS ショートカット等から Bearer 認証付きでクレジットカード請求明細 PDF を受け取り、`CreditCardBillInboxBucket` の `credit_card_bill_inbox/` へ保存して即座に `202 Accepted` を返す |
 | **クレカ明細 PDF 取り込み** | `credit-card-bill-import`<br>(`CreditCardBillImport`) | `lambda/credit-card-bill/credit-card-bill-import.ts` | S3 Event (`OBJECT_CREATED`)<br>`CreditCardBillInboxBucket/credit_card_bill_inbox/*.pdf` | なし | `CreditCardBillInboxBucket` の請求明細 PDF を AI なしで直接パースし、利用日・利用店名・利用金額の Markdown テーブルを Obsidian S3 Vault（`credit_card_bill/YYYY-MM.md`）へ上書き保存。処理済みフォルダ（`credit_card_bill_processed/`）へ移動し、LINE 通知する |
-| **Kindle 画像要約** | `craft-kindle-summarizer`<br>(`KindleSummarizer`) | `lambda/kindle/kindle.ts` | 毎週月曜 6:00 | `obsidian`<br>`drive`<br>`line` | Google Drive の `kindle` 親フォルダ配下にある書籍フォルダ（`kindle_*`）からスクリーンショット画像を取得し、Claude でハイライト抜粋・要約して Obsidian（`kindle`）へ保存・追記。各書籍フォルダ内の `processed` へ移動し、LINE 通知する |
 
 ## Windows タスクスケジューラ（ローカル実行）
 

@@ -5,14 +5,7 @@ import { isCsvFile } from "../csv/csv.ts";
 import { withFetchTimeout } from "../fetch-with-timeout.ts";
 import { formatHttpErrorDetail } from "../sanitize-error.ts";
 import { DRIVE_SCOPE, FOLDER_MIME } from "./const.ts";
-import {
-  driveUrl,
-  escapeDriveQuery,
-  filterKindleBookFolders,
-  isSupportedImage,
-  readJson,
-  resolveUniqueFolder,
-} from "./helper.ts";
+import { driveUrl, escapeDriveQuery, isSupportedImage, readJson, resolveUniqueFolder } from "./helper.ts";
 
 /**
  * Google Drive API クライアントを生成する。
@@ -135,10 +128,6 @@ export function createDriveClient({
         "id,name,mimeType",
       );
       return files;
-    },
-
-    async listKindleBookFolders(parentId: string, prefix: string = "kindle_") {
-      return filterKindleBookFolders(await this.listChildFolders(parentId), prefix);
     },
 
     async ensureChildFolder(parentId: string, name: string) {

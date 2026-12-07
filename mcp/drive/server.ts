@@ -1,5 +1,4 @@
 import type { DriveClient } from "../../interfaces/drive.ts";
-import { DEFAULT_KINDLE_BOOK_PREFIX } from "../../shared/const.ts";
 import { sanitizeErrorMessage } from "../../shared/sanitize-error.ts";
 import {
   createJsonRpcError,
@@ -54,10 +53,6 @@ export function createDriveMcpServer({ drive, resolveDrive }: CreateDriveMcpServ
         if (folderType === "csv") {
           const files = await client.listCsvFiles(targetFolderId);
           return formatToolResult({ folderId: targetFolderId, folderType, files });
-        }
-        if (folderType === "kindle") {
-          const folders = await client.listKindleBookFolders(targetFolderId, DEFAULT_KINDLE_BOOK_PREFIX);
-          return formatToolResult({ folderId: targetFolderId, folderType, folders });
         }
         const files = await client.listImages(targetFolderId);
         return formatToolResult({ folderId: targetFolderId, folderType, files });

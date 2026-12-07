@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { App, AssetHashType, CfnOutput, Duration, RemovalPolicy, Stack, TimeZone } from "aws-cdk-lib";
+import { App, AssetHashType, CfnOutput, Duration, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { DomainName, HttpApi, HttpMethod } from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
 import { Certificate } from "aws-cdk-lib/aws-certificatemanager";
@@ -21,8 +21,6 @@ import { ARecord, HostedZone, RecordTarget } from "aws-cdk-lib/aws-route53";
 import { ApiGatewayv2DomainProperties } from "aws-cdk-lib/aws-route53-targets";
 import { BlockPublicAccess, Bucket, BucketEncryption, EventType, HttpMethods } from "aws-cdk-lib/aws-s3";
 import { LambdaDestination } from "aws-cdk-lib/aws-s3-notifications";
-import { Schedule, ScheduleExpression } from "aws-cdk-lib/aws-scheduler";
-import { LambdaInvoke } from "aws-cdk-lib/aws-scheduler-targets";
 import { Secret } from "aws-cdk-lib/aws-secretsmanager";
 import {
   DEFAULT_AWS_REGION,
@@ -31,16 +29,12 @@ import {
   DEFAULT_CREDIT_CARD_BILL_PROCESSED_FOLDER,
   DEFAULT_CSV_INBOX_FOLDER,
   DEFAULT_CSV_PROCESSED_FOLDER,
-  DEFAULT_KINDLE_BOOK_PREFIX,
-  DEFAULT_KINDLE_DRIVE_PARENT,
-  DEFAULT_KINDLE_PROCESSED_FOLDER,
   DEFAULT_NOTES_INBOX_FOLDER,
   DEFAULT_NOTES_PROCESSED_FOLDER,
   DEFAULT_OBSIDIAN_CREDIT_CARD_BILL_FOLDER,
   DEFAULT_OBSIDIAN_DAILY_FOLDER,
   DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER,
   DEFAULT_OBSIDIAN_INBOX_FOLDER,
-  DEFAULT_OBSIDIAN_KINDLE_FOLDER,
   DEFAULT_OBSIDIAN_VAULT_NAME,
   DEFAULT_TYPESAFE_MODEL,
 } from "../shared/const.ts";
@@ -276,26 +270,6 @@ class NotesPipelineStack extends Stack {
         suffix: ".pdf",
       },
     );
-
-    const kindle = createBunFunction("KindleSummarizer", {
-      functionName: "craft-kindle-summarizer",
-      entry: path.join(lambdaDir, "kindle/kindle.ts"),
-      role: claudeLambdaRole,
-      memorySize: 512,
-      timeout: Duration.minutes(5),
-      reservedConcurrentExecutions: 1,
-      environment: {
-        SECRET_ID: secret.secretArn,
-        BEDROCK_REGION: this.region,
-        CLAUDE_MODEL_ID: DEFAULT_CLAUDE_TRANSCRIBE_MODEL_ID,
-        OBSIDIAN_KINDLE_FOLDER: DEFAULT_OBSIDIAN_KINDLE_FOLDER,
-        KINDLE_DRIVE_PARENT_FOLDER_NAME: DEFAULT_KINDLE_DRIVE_PARENT,
-        KINDLE_BOOK_FOLDER_PREFIX: DEFAULT_KINDLE_BOOK_PREFIX,
-        KINDLE_PROCESSED_FOLDER_NAME: DEFAULT_KINDLE_PROCESSED_FOLDER,
-        CLAUDE_USAGE_TABLE_NAME: claudeUsage.tableName,
-        ...claudeWifEnv,
-      },
-    });
 
     secret.grantRead(claudeLambdaRole);
     claudeUsage.grantReadWriteData(claudeLambdaRole);
@@ -572,16 +546,6 @@ class NotesPipelineStack extends Stack {
         ),
       }),
     );
-
-    new Schedule(this, "KindleSummary", {
-      schedule: ScheduleExpression.cron({
-        minute: "0",
-        hour: "6",
-        weekDay: "MON",
-        timeZone: TimeZone.ASIA_TOKYO,
-      }),
-      target: new LambdaInvoke(kindle, { retryAttempts: 0 }),
-    });
   }
 }
 

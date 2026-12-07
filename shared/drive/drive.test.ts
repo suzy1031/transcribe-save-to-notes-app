@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { createDriveClient } from "./drive.ts";
-import { escapeDriveQuery, filterKindleBookFolders, isSupportedImage, resolveUniqueFolder } from "./helper.ts";
+import { escapeDriveQuery, isSupportedImage, resolveUniqueFolder } from "./helper.ts";
 
 const folder = (id: string, name: string) => ({
   id,
@@ -27,16 +27,6 @@ test("resolveUniqueFolder はフォルダ名がちょうど1件であること�
   expect(resolveUniqueFolder([folder("a", "00_notes_inbox"), folder("b", "00_notes_inbox")], "00_notes_inbox").ok).toBe(
     false,
   );
-});
-
-test("filterKindleBookFolders は名前がkindle_で始まるフォルダのみ残す", () => {
-  const folders = [
-    folder("a", "kindle_book_one"),
-    folder("b", "processed"),
-    folder("c", "other_kindle"),
-    { id: "d", name: "kindle_two", mimeType: "image/png" },
-  ];
-  expect(filterKindleBookFolders(folders).map((item) => item.id)).toEqual(["a"]);
 });
 
 test("escapeDriveQuery はバックスラッシュとシングルクォートを正しくエスケープする", () => {

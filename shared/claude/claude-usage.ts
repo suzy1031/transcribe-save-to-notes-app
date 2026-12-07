@@ -112,7 +112,7 @@ export function formatWeeklyUsage(item: WeeklyUsageItem | null | undefined, usdJ
     `${formatCount(item.callCount)}回 / 入力 ${formatCount(item.inputTokens)} / 出力 ${formatCount(item.outputTokens)} tok`,
   ];
   const byFunction = item.byFunction ?? {};
-  for (const name of ["index", "weekly", "kindle"]) {
+  for (const name of ["index", "weekly"]) {
     const row = byFunction[name];
     if (!row) continue;
     const rowUsd = usdText(row.estimatedUsd);

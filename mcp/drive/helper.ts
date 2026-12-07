@@ -1,12 +1,7 @@
-import {
-  DEFAULT_CSV_INBOX_FOLDER,
-  DEFAULT_KINDLE_DRIVE_PARENT,
-  INBOX_FOLDER_NAME,
-  PROCESSED_DRIVE_FOLDER_NAME,
-} from "../../shared/const.ts";
+import { DEFAULT_CSV_INBOX_FOLDER, INBOX_FOLDER_NAME, PROCESSED_DRIVE_FOLDER_NAME } from "../../shared/const.ts";
 import { createJsonRpcError, JSONRPC_INVALID_PARAMS } from "../jsonrpc.ts";
 
-export type DriveListFolderType = "images" | "csv" | "kindle";
+export type DriveListFolderType = "images" | "csv";
 
 function requireNonEmptyString(args: Record<string, unknown>, field: string): string {
   const value = args[field];
@@ -28,7 +23,6 @@ function optionalString(args: Record<string, unknown>, field: string): string | 
 const DEFAULT_FOLDER_BY_TYPE: Record<DriveListFolderType, string> = {
   images: INBOX_FOLDER_NAME,
   csv: DEFAULT_CSV_INBOX_FOLDER,
-  kindle: DEFAULT_KINDLE_DRIVE_PARENT,
 };
 
 /**
@@ -42,7 +36,7 @@ export function parseListInboxArgs(args: Record<string, unknown>): {
   folderId?: string;
 } {
   const rawType = optionalString(args, "folderType") ?? "images";
-  if (rawType !== "images" && rawType !== "csv" && rawType !== "kindle") {
+  if (rawType !== "images" && rawType !== "csv") {
     throw createJsonRpcError(JSONRPC_INVALID_PARAMS, `Invalid folderType: ${rawType}`);
   }
   const folderId = optionalString(args, "folderId");
