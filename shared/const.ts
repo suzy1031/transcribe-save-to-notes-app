@@ -9,11 +9,14 @@ export const DEFAULT_OBSIDIAN_DAILY_FOLDER = "00_daily_notes";
 export const DEFAULT_OBSIDIAN_INBOX_FOLDER = "01_inbox";
 export const DEFAULT_OBSIDIAN_SUMMARY_FOLDER = "daily_note_summaries";
 export const DEFAULT_OBSIDIAN_KINDLE_FOLDER = "kindle";
+export const DEFAULT_OBSIDIAN_RECIPES_FOLDER = "recipes";
 export const DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER = "household_budget";
 export const DEFAULT_OBSIDIAN_CREDIT_CARD_BILL_FOLDER = "credit_card_bill";
 
 export const DEFAULT_KINDLE_HIGHLIGHTS_PER_RUN = 3;
 export const DEFAULT_KINDLE_HIGHLIGHTS_STATE_FILE = ".notified-highlights.json";
+export const DEFAULT_DINNER_RECIPE_URL =
+  "https://www2.yoshikei-dvlp.co.jp/webodr/apl/10/101502_D.aspx?WK=20261214&DY=20261214&KB=01&KD=34&PT=00&OA=0";
 
 export const DEFAULT_CSV_INBOX_FOLDER = "csv_inbox";
 export const DEFAULT_CSV_PROCESSED_FOLDER = "csv_processed";
