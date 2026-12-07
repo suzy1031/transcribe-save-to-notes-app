@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { KindleHighlightItem } from "../../interfaces/kindle.ts";
 import { fitLineText } from "../line/helper.ts";
-import { obsidianAppNoteLink, stripFrontmatter } from "../obsidian/helper.ts";
+import { stripFrontmatter } from "../obsidian/helper.ts";
 
 export const KINDLE_HIGHLIGHTS_HEADER = "【Kindleハイライト】";
 
@@ -126,16 +126,7 @@ export function selectRandomHighlights({
 /**
  * 選出された Kindle ハイライト一覧を 1 通の LINE 通知テキストへ整形する。
  */
-export function formatKindleHighlightsLineMessage({
-  items,
-  vaultName,
-}: {
-  items: readonly KindleHighlightItem[];
-  vaultName: string;
-}): string {
-  const blocks = items.map((item, index) => {
-    const appLink = obsidianAppNoteLink(vaultName, item.noteKey);
-    return `${index + 1}. ${item.title}\n${item.text}\n${appLink}`;
-  });
+export function formatKindleHighlightsLineMessage(items: readonly KindleHighlightItem[]): string {
+  const blocks = items.map((item, index) => `${index + 1}. ${item.title}\n${item.text}`);
   return fitLineText(`${KINDLE_HIGHLIGHTS_HEADER}\n\n${blocks.join("\n\n")}`);
 }

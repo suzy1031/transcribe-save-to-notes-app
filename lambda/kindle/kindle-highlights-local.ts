@@ -84,7 +84,7 @@ async function writeStateFile(stateFilePath: string, state: KindleHighlightsStat
 
 /**
  * ローカル `ks-vault/kindle` から未通知の Kindle ハイライトをランダムに 3 件抽出し、
- * Obsidian ディープリンク付きで 1 通の LINE 通知として送信する。
+ * 1 通の LINE 通知として送信する。
  * 全件通知後は通知済み履歴をリセットして 2 周目に入る。
  */
 export async function runKindleHighlightsLocal({
@@ -140,10 +140,7 @@ export async function runKindleHighlightsLocal({
     random,
   });
 
-  const message = formatKindleHighlightsLineMessage({
-    items: selected,
-    vaultName: settings.obsidianVaultName,
-  });
+  const message = formatKindleHighlightsLineMessage(selected);
 
   const line =
     lineClient ??

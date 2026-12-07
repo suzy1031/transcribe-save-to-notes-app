@@ -113,7 +113,8 @@ test("runKindleHighlightsLocal は3件を1通の LINE 通知で送り、連続�
   expect(first.cycleCount).toBe(1);
   expect(pushed).toHaveLength(1);
   expect(pushed[0]).toContain("【Kindleハイライト】");
-  expect(pushed[0]).toContain("obsidian://open?vault=ks-vault&file=kindle%2F");
+  expect(pushed[0]).not.toContain("obsidian://open");
+  expect(pushed[0]).toContain("1. ");
 
   // 状態ファイルが保存されていること
   const statePath = path.join(kindleDir, ".notified-highlights.json");
