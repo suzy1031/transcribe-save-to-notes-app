@@ -324,7 +324,7 @@ export function formatDinnerRecipeObsidianMarkdown({
     "tags:",
     "  - cooking",
     "  - yoshikei",
-    "cooked: false",
+    "cooked: true",
     "---",
     "",
     `# ${date}（${weekdayJa}）${recipe.courseName}`,

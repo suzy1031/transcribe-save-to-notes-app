@@ -215,7 +215,7 @@ test("parseYoshikeiRecipeHtml と formatDinnerRecipeObsidianMarkdown は 2人用
 
   expect(markdown).toContain('title: "2026-12-11 あじの一夜干し"');
   expect(markdown).toContain("created: 2026-12-11");
-  expect(markdown).toContain("cooked: false");
+  expect(markdown).toContain("cooked: true");
   expect(markdown).toContain("  - cooking");
   expect(markdown).toContain("## 材料（2人用）");
   expect(markdown).toContain("- [B] ごま油：小1（自宅用意）");
