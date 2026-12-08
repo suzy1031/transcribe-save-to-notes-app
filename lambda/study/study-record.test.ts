@@ -199,4 +199,54 @@ describe("createStudyRecordFetchHandler", () => {
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.dayTotalHours).toBe(0.5);
   });
+
+  it("total.md にのみ記録された過去月（rec ファイルなし）を保持したまま累計を再計算する", async () => {
+    const { client, notes } = createInMemoryObsidianClient({
+      "02_study/00_record/total.md": [
+        "# 累計学習時間",
+        "",
+        "**累計学習時間: 114.0 時間**",
+        "",
+        "| 年月 | 学習時間 (h) |",
+        "| :--- | ---: |",
+        "| 2020-09 | 17.5 |",
+        "| 2020-10 | 94.5 |",
+        "| 2026-12 | 2.0 |",
+      ].join("\n"),
+      "02_study/00_record/2026-12-rec.md": [
+        "# 2026-12 学習記録",
+        "",
+        "| 日付 | 学習時間 (h) |",
+        "| :--- | ---: |",
+        "| 2026-12-08 | 2.0 |",
+      ].join("\n"),
+    });
+
+    const handler = createStudyRecordFetchHandler({
+      obsidianClient: client,
+      resolveAuthToken: async () => "secret-token",
+      now: () => new Date("2026-12-08T00:00:00Z"),
+    });
+
+    const res = await handler.fetch(
+      new Request("https://study-record.example.com/", {
+        method: "POST",
+        headers: { Authorization: "Bearer secret-token", "Content-Type": "application/json" },
+        body: JSON.stringify({ date: "2026-12-08", hours: 1.0 }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      dayTotalHours: 3.0,
+      monthlyTotalHours: 3.0,
+      grandTotalHours: 115.0,
+    });
+
+    const totalNote = notes.get("02_study/00_record/total.md") ?? "";
+    expect(totalNote).toContain("| 2020-09 | 17.5 |");
+    expect(totalNote).toContain("| 2020-10 | 94.5 |");
+    expect(totalNote).toContain("| 2026-12 | 3.0 |");
+    expect(totalNote).toContain("**累計学習時間: 115.0 時間**");
+  });
 });

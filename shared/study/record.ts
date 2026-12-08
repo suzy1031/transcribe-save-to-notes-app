@@ -4,6 +4,8 @@ import { STUDY_HOURS_MAX, STUDY_HOURS_MIN, STUDY_HOURS_STEP } from "../const.ts"
 const MONTHLY_RECORD_TITLE_PATTERN = /^(\d{4}-\d{2})-rec$/;
 const DATE_PATTERN = /^(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?(?:[T\s].*)?$/;
 const TABLE_ROW_PATTERN = /^\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*([0-9]+(?:\.[0-9]+)?)\s*\|$/;
+const TOTAL_TABLE_ROW_PATTERN = /^\|\s*(\d{4}-\d{2})\s*\|\s*([0-9]+(?:\.[0-9]+)?)\s*\|$/;
+const TOTAL_CHART_MAX_MONTHS = 12;
 
 /**
  * 学習時間を小数第 1 位に丸める（浮動小数点誤差防止）。
@@ -129,6 +131,26 @@ export function parseMonthlyStudyTable(markdown: string): StudyDailyEntry[] {
 }
 
 /**
+ * 累計学習時間ノート (`total.md`) の Markdown 本文から月別学習時間テーブルをパースする。
+ * `YYYY-MM-rec.md` が存在しない過去月の記録を保持するために使用する。
+ */
+export function parseTotalStudyTable(markdown: string): StudyMonthlySummary[] {
+  const byMonth = new Map<string, number>();
+  for (const rawLine of String(markdown ?? "").split(/\r?\n/)) {
+    const match = rawLine.trim().match(TOTAL_TABLE_ROW_PATTERN);
+    if (!match) continue;
+    const month = match[1];
+    const totalHours = Number(match[2]);
+    if (!Number.isFinite(totalHours) || totalHours < 0) continue;
+    byMonth.set(month, roundStudyHours(totalHours));
+  }
+
+  return [...byMonth.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, totalHours]) => ({ month, totalHours }));
+}
+
+/**
  * 既存の日別学習記録へ新しい記録を加算マージし、日付昇順で返す。
  */
 export function addStudyDailyEntry(
@@ -241,10 +263,14 @@ export function formatTotalStudyMarkdown(monthlySummaries: ReadonlyArray<StudyMo
     ...sorted.map((item) => `| ${item.month} | ${formatStudyHours(item.totalHours)} |`),
   ];
 
+  const chartItems = sorted.slice(-TOTAL_CHART_MAX_MONTHS);
+  const chartTitle =
+    sorted.length > TOTAL_CHART_MAX_MONTHS ? `月別学習時間・直近${TOTAL_CHART_MAX_MONTHS}ヶ月 (h)` : "月別学習時間 (h)";
+
   const chart = buildMermaidXyChart({
-    title: "月別学習時間 (h)",
-    labels: sorted.map((item) => item.month.slice(2)),
-    values: sorted.map((item) => item.totalHours),
+    title: chartTitle,
+    labels: chartItems.map((item) => item.month.slice(2)),
+    values: chartItems.map((item) => item.totalHours),
     yAxisLabel: "時間 (h)",
     minYMax: STUDY_HOURS_MAX,
   });
