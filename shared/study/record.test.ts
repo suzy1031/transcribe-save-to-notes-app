@@ -10,6 +10,7 @@ import {
   parseMonthlyStudyTable,
   parseStudyHours,
   parseStudyRecordInput,
+  parseTotalStudyTable,
 } from "./record.ts";
 
 describe("normalizeStudyDate", () => {
@@ -131,5 +132,40 @@ describe("table parse & merge & markdown formatting", () => {
   it("formatStudyHours は小数第1位でフォーマットする", () => {
     expect(formatStudyHours(2)).toBe("2.0");
     expect(formatStudyHours(0.5 + 1.0)).toBe("1.5");
+  });
+
+  it("parseTotalStudyTable は total.md の月別テーブルを昇順でパースする", () => {
+    const md = [
+      "# 累計学習時間",
+      "",
+      "**累計学習時間: 112.0 時間**",
+      "",
+      "| 年月 | 学習時間 (h) |",
+      "| :--- | ---: |",
+      "| 2020-10 | 94.5 |",
+      "| 2020-09 | 17.5 |",
+    ].join("\n");
+
+    expect(parseTotalStudyTable(md)).toEqual([
+      { month: "2020-09", totalHours: 17.5 },
+      { month: "2020-10", totalHours: 94.5 },
+    ]);
+  });
+
+  it("formatTotalStudyMarkdown は 13 ヶ月以上のときグラフを直近 12 ヶ月に絞る", () => {
+    const months = Array.from({ length: 14 }, (_, i) => {
+      const m = String((i % 12) + 1).padStart(2, "0");
+      const y = i < 12 ? "2025" : "2026";
+      return { month: `${y}-${m}`, totalHours: 10.0 + i };
+    });
+
+    const totalMd = formatTotalStudyMarkdown(months);
+    expect(totalMd).toContain("| 2025-01 | 10.0 |");
+    expect(totalMd).toContain("| 2026-02 | 23.0 |");
+    expect(totalMd).toContain('title "月別学習時間・直近12ヶ月 (h)"');
+    expect(totalMd).not.toContain('"25-01"');
+    expect(totalMd).not.toContain('"25-02"');
+    expect(totalMd).toContain('"25-03"');
+    expect(totalMd).toContain('"26-02"');
   });
 });

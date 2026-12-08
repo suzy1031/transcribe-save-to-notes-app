@@ -23,6 +23,7 @@ import {
   parseMonthlyRecordMonthFromTitle,
   parseMonthlyStudyTable,
   parseStudyRecordInput,
+  parseTotalStudyTable,
   roundStudyHours,
   sumStudyHours,
 } from "../../shared/study/record.ts";
@@ -161,10 +162,23 @@ export async function recordStudyTime({
     tags: ["study"],
   });
 
-  const listedNotes = await obsidian.listNotes({ folder: settings.studyFolder });
-  const monthlyTotals = new Map<string, number>();
-  monthlyTotals.set(month, monthlyTotalHours);
+  const totalKey = buildNoteKey(settings.studyFolder, STUDY_TOTAL_NOTE_TITLE);
+  let existingTotalMarkdown = "";
+  try {
+    existingTotalMarkdown = await obsidian.readMarkdown(totalKey);
+  } catch (error) {
+    if (!isNotFoundError(error)) {
+      throw error;
+    }
+  }
 
+  const monthlyTotals = new Map<string, number>();
+  // total.md にのみ記録されている過去月（YYYY-MM-rec.md 未作成）を保持する
+  for (const item of parseTotalStudyTable(existingTotalMarkdown)) {
+    monthlyTotals.set(item.month, item.totalHours);
+  }
+
+  const listedNotes = await obsidian.listNotes({ folder: settings.studyFolder });
   for (const note of listedNotes) {
     const noteMonth = parseMonthlyRecordMonthFromTitle(note.title);
     if (!noteMonth || noteMonth === month) continue;
@@ -172,6 +186,7 @@ export async function recordStudyTime({
     const noteEntries = parseMonthlyStudyTable(noteMarkdown);
     monthlyTotals.set(noteMonth, sumStudyHours(noteEntries));
   }
+  monthlyTotals.set(month, monthlyTotalHours);
 
   const summaries: StudyMonthlySummary[] = [...monthlyTotals.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
