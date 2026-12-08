@@ -9,7 +9,7 @@ import type {
 } from "../../interfaces/study.ts";
 import { loadMcpAuthToken } from "../../mcp/http.ts";
 import { isRecord, verifyBearerToken } from "../../mcp/jsonrpc.ts";
-import { DEFAULT_OBSIDIAN_STUDY_FOLDER, STUDY_TOTAL_NOTE_TITLE } from "../../shared/const.ts";
+import { DEFAULT_OBSIDIAN_STUDY_RECORD_FOLDER, STUDY_TOTAL_NOTE_TITLE } from "../../shared/const.ts";
 import { buildNoteKey } from "../../shared/obsidian/helper.ts";
 import { createObsidianClient } from "../../shared/obsidian/obsidian.ts";
 import { sanitizeErrorMessage } from "../../shared/sanitize-error.ts";
@@ -34,7 +34,7 @@ import { tokyoDate } from "../../shared/tokyo-date.ts";
 export function studyRecordSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): StudyRecordSettings {
   return {
     ...settingsFromEnv(env),
-    studyFolder: (env.OBSIDIAN_STUDY_FOLDER ?? "").trim() || DEFAULT_OBSIDIAN_STUDY_FOLDER,
+    studyFolder: (env.OBSIDIAN_STUDY_FOLDER ?? "").trim() || DEFAULT_OBSIDIAN_STUDY_RECORD_FOLDER,
   };
 }
 
@@ -200,8 +200,8 @@ export async function recordStudyTime({
 }
 
 /**
- * iOS ショートカット等から勉強時間を受け取り、Obsidian S3 Vault の `02_study/YYYY-MM-rec.md` と
- * `02_study/total.md` を更新して結果を返す HTTP / Lambda Fetch ハンドラーを生成する。
+ * iOS ショートカット等から勉強時間を受け取り、Obsidian S3 Vault の `02_study/00_record/YYYY-MM-rec.md` と
+ * `02_study/00_record/total.md` を更新して結果を返す HTTP / Lambda Fetch ハンドラーを生成する。
  */
 export function createStudyRecordFetchHandler({
   env = process.env,

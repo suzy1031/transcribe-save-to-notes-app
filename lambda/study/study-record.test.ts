@@ -98,7 +98,7 @@ describe("createStudyRecordFetchHandler", () => {
 
   it("新規月次ファイル作成・同日加算・別月含む total.md 集計を行う", async () => {
     const { client, notes } = createInMemoryObsidianClient({
-      "02_study/2026-11-rec.md": [
+      "02_study/00_record/2026-11-rec.md": [
         "# 2026-11 学習記録",
         "",
         "| 日付 | 学習時間 (h) |",
@@ -106,7 +106,7 @@ describe("createStudyRecordFetchHandler", () => {
         "| 2026-11-20 | 3.0 |",
         "| 2026-11-25 | 2.0 |",
       ].join("\n"),
-      "02_study/AWS資格メモ.md": "# 無関係な学習メモ\n",
+      "02_study/00_record/AWS資格メモ.md": "# 無関係な学習メモ\n",
     });
 
     const handler = createStudyRecordFetchHandler({
@@ -133,8 +133,8 @@ describe("createStudyRecordFetchHandler", () => {
       month: "2026-12",
       monthlyTotalHours: 1.5,
       grandTotalHours: 6.5,
-      recordKey: "02_study/2026-12-rec.md",
-      totalKey: "02_study/total.md",
+      recordKey: "02_study/00_record/2026-12-rec.md",
+      totalKey: "02_study/00_record/total.md",
     });
 
     // 2回目: 同日 2026-12-08 に 2.0h を加算
@@ -163,12 +163,12 @@ describe("createStudyRecordFetchHandler", () => {
     );
     expect(res3.status).toBe(200);
 
-    const decNote = notes.get("02_study/2026-12-rec.md") ?? "";
+    const decNote = notes.get("02_study/00_record/2026-12-rec.md") ?? "";
     expect(decNote).toContain("| 2026-12-01 | 1.0 |\n| 2026-12-08 | 3.5 |");
     expect(decNote).toContain("**月合計: 4.5 時間**");
     expect(decNote).toContain("line [1.0, 3.5]");
 
-    const totalNote = notes.get("02_study/total.md") ?? "";
+    const totalNote = notes.get("02_study/00_record/total.md") ?? "";
     expect(totalNote).toContain("**累計学習時間: 9.5 時間**");
     expect(totalNote).toContain("| 2026-11 | 5.0 |");
     expect(totalNote).toContain("| 2026-12 | 4.5 |");

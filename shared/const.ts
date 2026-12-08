@@ -12,7 +12,7 @@ export const DEFAULT_OBSIDIAN_KINDLE_FOLDER = "kindle";
 export const DEFAULT_OBSIDIAN_RECIPES_FOLDER = "recipes";
 export const DEFAULT_OBSIDIAN_HOUSEHOLD_BUDGET_FOLDER = "household_budget";
 export const DEFAULT_OBSIDIAN_CREDIT_CARD_BILL_FOLDER = "credit_card_bill";
-export const DEFAULT_OBSIDIAN_STUDY_FOLDER = "02_study";
+export const DEFAULT_OBSIDIAN_STUDY_RECORD_FOLDER = "02_study/00_record";
 
 export const STUDY_HOURS_MIN = 0.5;
 export const STUDY_HOURS_MAX = 5.0;
