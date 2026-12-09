@@ -6,7 +6,14 @@ import {
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
 import { expect, test, vi } from "vitest";
-import { CLAUDE_API_URL, IMAGE_MIME_JPEG, IMAGE_MIME_PNG, TYPESAFE_SYSTEM_ONE_URL } from "../../shared/const.ts";
+import {
+  CLAUDE_API_URL,
+  IMAGE_MIME_JPEG,
+  IMAGE_MIME_PNG,
+  MAX_PDF_TRANSCRIPTION_TOKENS,
+  PDF_CONTENT_TYPE,
+  TYPESAFE_SYSTEM_ONE_URL,
+} from "../../shared/const.ts";
 import { extractNotesS3Targets, notesInboxSettingsFromEnv, runInboxWithMcp } from "./index.ts";
 
 const baseSettings = notesInboxSettingsFromEnv({
@@ -69,11 +76,17 @@ function makeFakeS3({
   };
 }
 
-test("extractNotesS3Targets は notes_inbox/ 直下の画像（jpg/jpeg/png）のみを URL デコードして抽出する", () => {
+test("extractNotesS3Targets は notes_inbox/ 直下の画像・PDF（jpg/jpeg/png/pdf）のみを URL デコードして抽出する", () => {
   const targets = extractNotesS3Targets(
     {
       Records: [
         { s3: { bucket: { name: "notes-bucket" }, object: { key: "notes_inbox/%E3%83%A1%E3%83%A2+1.JPG" } } },
+        {
+          s3: {
+            bucket: { name: "notes-bucket" },
+            object: { key: "notes_inbox/%E6%8A%80%E8%A1%93%E8%A8%98%E4%BA%8B.PDF" },
+          },
+        },
         { s3: { bucket: { name: "notes-bucket" }, object: { key: "notes_processed/old.png" } } },
         { s3: { bucket: { name: "notes-bucket" }, object: { key: "notes_inbox/readme.txt" } } },
         { s3: { bucket: { name: "notes-bucket" }, object: { key: "notes_inbox/nested/sub.png" } } },
@@ -86,6 +99,11 @@ test("extractNotesS3Targets は notes_inbox/ 直下の画像（jpg/jpeg/png）�
       bucket: "notes-bucket",
       key: "notes_inbox/メモ 1.JPG",
       filename: "メモ 1.JPG",
+    },
+    {
+      bucket: "notes-bucket",
+      key: "notes_inbox/技術記事.PDF",
+      filename: "技術記事.PDF",
     },
   ]);
 });
@@ -377,4 +395,120 @@ test("runInboxWithMcp は Claude API や Jev API 失敗時に failed をカウ�
   expect(summary).toEqual({ processed: 0, failed: 1, skipped: 0, deferred: 0 });
   expect(s3.commands).toHaveLength(1);
   expect(s3.commands[0]).toBeInstanceOf(GetObjectCommand);
+});
+
+test("runInboxWithMcp は複数ページ PDF を Claude document ブロックで読み取り 1 つのノートとして保存する", async () => {
+  const pdfBytes = Buffer.from("%PDF-1.4\n%multi-page\n%%EOF\n", "utf8");
+  const s3 = makeFakeS3({
+    bytesByKey: {
+      "notes_inbox/ai-review.pdf": {
+        bytes: pdfBytes,
+        contentType: PDF_CONTENT_TYPE,
+      },
+    },
+  });
+  let claudeRequestBody: Record<string, unknown> | undefined;
+  const lineMessages: string[] = [];
+
+  const summary = await runInboxWithMcp({
+    event: {
+      Records: [{ s3: { bucket: { name: "notes-inbox-bucket" }, object: { key: "notes_inbox/ai-review.pdf" } } }],
+    },
+    context: { getRemainingTimeInMillis: () => 300_000 },
+    settings: baseSettings,
+    credentials: baseCredentials,
+    s3Client: s3.client,
+    lineClient: {
+      push: async (text) => {
+        lineMessages.push(text);
+      },
+    },
+    now: new Date("2026-12-10T00:00:00Z"),
+    fetchImpl: async (url, init) => {
+      if (String(url) === CLAUDE_API_URL) {
+        claudeRequestBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            model: "claude-sonnet-5-5",
+            usage: { input_tokens: 300, output_tokens: 150 },
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  date: "2026-12-09",
+                  topicTitle: "AI時代のレビューを考える",
+                  markdown:
+                    "# 責任から検証へ — AI 時代のレビューを考える\n\n出典: [Qiita](https://qiita.com/pyto86pri)",
+                }),
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (String(url) === TYPESAFE_SYSTEM_ONE_URL) {
+        return new Response(
+          JSON.stringify({
+            model: "jev-latest",
+            answers: {
+              is_categorizable: { type: "noul", noul: 0.96 },
+              target_folder: { type: "choice", choice: "study", probabilities: { study: 0.95 } },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unexpected URL: ${String(url)}`);
+    },
+    recordUsage: async () => {},
+  });
+
+  expect(summary).toEqual({ processed: 1, failed: 0, skipped: 0, deferred: 0 });
+  expect(claudeRequestBody?.max_tokens).toBe(MAX_PDF_TRANSCRIPTION_TOKENS);
+  const messages = claudeRequestBody?.messages as Array<{ content: Array<Record<string, unknown>> }>;
+  expect(messages[0].content[0]).toEqual({
+    type: "document",
+    source: {
+      type: "base64",
+      media_type: PDF_CONTENT_TYPE,
+      data: pdfBytes.toString("base64"),
+    },
+  });
+
+  const putCommand = s3.commands.find((cmd) => cmd instanceof PutObjectCommand) as PutObjectCommand;
+  expect(putCommand.input.Key).toBe("02_study/AI時代のレビューを考える.md");
+  expect(String(putCommand.input.Body)).toContain("出典: [Qiita](https://qiita.com/pyto86pri)");
+
+  const copyCommand = s3.commands.find((cmd) => cmd instanceof CopyObjectCommand) as CopyObjectCommand;
+  expect(copyCommand.input.Key).toBe("notes_processed/ai-review.pdf");
+  expect(lineMessages[0]).toContain("保存先: 02_study/AI時代のレビューを考える");
+});
+
+test("runInboxWithMcp はサイズ上限超過の PDF をスキップする", async () => {
+  const s3 = makeFakeS3({
+    bytesByKey: {
+      "notes_inbox/large.pdf": {
+        bytes: Buffer.alloc(30),
+        contentType: PDF_CONTENT_TYPE,
+      },
+    },
+  });
+  let called = 0;
+  const summary = await runInboxWithMcp({
+    event: {
+      Records: [{ s3: { bucket: { name: "notes-inbox-bucket" }, object: { key: "notes_inbox/large.pdf" } } }],
+    },
+    context: { getRemainingTimeInMillis: () => 300_000 },
+    settings: baseSettings,
+    credentials: baseCredentials,
+    s3Client: s3.client,
+    maxPdfBytes: 20,
+    fetchImpl: async () => {
+      called += 1;
+      return new Response("{}");
+    },
+  });
+
+  expect(summary).toEqual({ processed: 0, failed: 0, skipped: 1, deferred: 0 });
+  expect(called).toBe(0);
 });
