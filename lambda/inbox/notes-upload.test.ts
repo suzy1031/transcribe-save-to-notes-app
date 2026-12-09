@@ -1,6 +1,12 @@
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { expect, test, vi } from "vitest";
-import { IMAGE_MIME_JPEG, IMAGE_MIME_PNG, MAX_IMAGE_BYTES } from "../../shared/const.ts";
+import {
+  IMAGE_MIME_JPEG,
+  IMAGE_MIME_PNG,
+  MAX_IMAGE_BYTES,
+  MAX_PDF_UPLOAD_BYTES,
+  PDF_CONTENT_TYPE,
+} from "../../shared/const.ts";
 import { createNotesUploadFetchHandler, resolveImageMediaType, sanitizeImageFilename } from "./notes-upload.ts";
 
 function createMockS3() {
@@ -27,6 +33,14 @@ test("resolveImageMediaType は JPEG / PNG / GIF / WebP および octet-stream+�
     mediaType: IMAGE_MIME_JPEG,
     defaultExt: ".jpg",
   });
+  expect(resolveImageMediaType(PDF_CONTENT_TYPE, undefined)).toEqual({
+    mediaType: PDF_CONTENT_TYPE,
+    defaultExt: ".pdf",
+  });
+  expect(resolveImageMediaType("application/octet-stream", "memo.PDF")).toEqual({
+    mediaType: PDF_CONTENT_TYPE,
+    defaultExt: ".pdf",
+  });
   expect(resolveImageMediaType("image/heic", "IMG_0001.heic")).toBeNull();
   expect(resolveImageMediaType("text/plain", "note.txt")).toBeNull();
 });
@@ -39,6 +53,8 @@ test("sanitizeImageFilename はパストラバーサル除去・URLデコード�
     "手書きメモ.jpg",
   );
   expect(sanitizeImageFilename("..", ".png", fixedNow)).toBe("note_20261202_170509.png");
+  expect(sanitizeImageFilename("../notes/tech-memo.PDF", ".pdf", fixedNow)).toBe("tech-memo.pdf");
+  expect(sanitizeImageFilename(undefined, ".pdf", fixedNow)).toBe("note_20261202_170509.pdf");
 });
 
 test("Bearer トークンが不正または未指定の場合は 401 を返し S3 へ保存しない", async () => {
@@ -233,4 +249,54 @@ test("Bun Lambda レイヤーが request.body を UTF-8 破壊しても request.
   const res = await handler.fetch(req);
   expect(res.status).toBe(202);
   expect(s3.commands[0].input.Body).toEqual(jpegBytes);
+});
+
+test("PDF バイナリを破損せずに S3 の notes_inbox/ へ保存し PDF サイズ上限（10MB）を適用する", async () => {
+  const s3 = createMockS3();
+  const handler = createNotesUploadFetchHandler({
+    env: { NOTES_INBOX_BUCKET_NAME: "notes-inbox-bucket", NOTES_INBOX_FOLDER_NAME: "notes_inbox" },
+    s3Client: s3.client,
+    resolveAuthToken: async () => "secret-token",
+  });
+
+  const pdfBytes = Buffer.from("%PDF-1.4\n%multi-page-note\n%%EOF\n", "utf8");
+  const okRes = await handler.fetch(
+    new Request("https://notes-upload.infra-practice.jp/", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer secret-token",
+        "content-type": PDF_CONTENT_TYPE,
+        "x-file-name": "article-note.PDF",
+      },
+      body: pdfBytes,
+    }),
+  );
+
+  expect(okRes.status).toBe(202);
+  expect(await okRes.json()).toEqual({
+    status: "accepted",
+    bucket: "notes-inbox-bucket",
+    key: "notes_inbox/article-note.pdf",
+  });
+  expect(s3.commands).toHaveLength(1);
+  expect(s3.commands[0].input).toEqual({
+    Bucket: "notes-inbox-bucket",
+    Key: "notes_inbox/article-note.pdf",
+    Body: pdfBytes,
+    ContentType: PDF_CONTENT_TYPE,
+  });
+
+  const oversizedPdfRes = await handler.fetch(
+    new Request("https://notes-upload.infra-practice.jp/", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer secret-token",
+        "content-type": PDF_CONTENT_TYPE,
+        "x-file-name": "huge.pdf",
+      },
+      body: Buffer.alloc(MAX_PDF_UPLOAD_BYTES + 1, 1),
+    }),
+  );
+  expect(oversizedPdfRes.status).toBe(413);
+  expect(s3.commands).toHaveLength(1);
 });

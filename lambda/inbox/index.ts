@@ -7,13 +7,18 @@ import type { Credentials, LambdaContextLike } from "../../interfaces/shared.ts"
 import { bunLambdaHandler } from "../../shared/bun-handler.ts";
 import {
   ALL_NOTES_SINCE,
+  CLAUDE_PDF_FETCH_TIMEOUT_MS,
   DEFAULT_NOTES_INBOX_FOLDER,
   DEFAULT_NOTES_PROCESSED_FOLDER,
   IMAGE_MIME_JPEG,
   IMAGE_MIME_PNG,
   MAX_IMAGE_BYTES,
+  MAX_PDF_TRANSCRIPTION_TOKENS,
+  MAX_PDF_UPLOAD_BYTES,
   MAX_TRANSCRIPTION_TOKENS,
   MIN_REMAINING_MS,
+  PDF_CONTENT_TYPE,
+  TRANSCRIBE_PDF_USER_PROMPT,
   TRANSCRIBE_USER_PROMPT,
 } from "../../shared/const.ts";
 import { runLogged } from "../../shared/job.ts";
@@ -28,7 +33,7 @@ import { tokyoDate } from "../../shared/tokyo-date.ts";
 import { parseTranscriptionOutput, SYSTEM_PROMPT } from "../../shared/transcribe/prompt.ts";
 import { classifyHandwrittenNoteWithJev, decideHandwrittenNoteRoute } from "../../shared/transcribe/routing.ts";
 
-const SUPPORTED_NOTE_IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png"] as const;
+const SUPPORTED_NOTE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".pdf"] as const;
 
 /**
  * 環境変数から手書きノート文字起こし用の設定を構築する。
@@ -45,18 +50,22 @@ export function notesInboxSettingsFromEnv(env: NodeJS.ProcessEnv = process.env):
 }
 
 /**
- * S3 イベントから対象プレフィックス配下の画像レコード（`.jpg` / `.jpeg` / `.png`）を抽出する。
+ * S3 イベントから対象プレフィックス配下のノートファイル（`.jpg` / `.jpeg` / `.png` / `.pdf`）を抽出する。
  * @param event Lambda イベント
  * @param inboxFolderName 受信フォルダプレフィックス（例: `notes_inbox`）
  * @returns 処理対象 S3 オブジェクト一覧
  */
 export function extractNotesS3Targets(event: unknown, inboxFolderName: string): S3EventTarget[] {
-  return extractS3EventTargets(event, inboxFolderName || DEFAULT_NOTES_INBOX_FOLDER, SUPPORTED_NOTE_IMAGE_EXTENSIONS);
+  return extractS3EventTargets(event, inboxFolderName || DEFAULT_NOTES_INBOX_FOLDER, SUPPORTED_NOTE_EXTENSIONS);
 }
 
-function inferImageMimeType(filename: string, contentType?: string): string {
+function inferNoteMimeType(filename: string, contentType?: string): string {
   const normalizedContentType = (contentType ?? "").split(";")[0].trim().toLowerCase();
-  if (normalizedContentType === IMAGE_MIME_PNG || normalizedContentType === IMAGE_MIME_JPEG) {
+  if (
+    normalizedContentType === IMAGE_MIME_PNG ||
+    normalizedContentType === IMAGE_MIME_JPEG ||
+    normalizedContentType === PDF_CONTENT_TYPE
+  ) {
     return normalizedContentType;
   }
   if (normalizedContentType === "image/jpg") {
@@ -65,6 +74,7 @@ function inferImageMimeType(filename: string, contentType?: string): string {
   const lower = filename.toLowerCase();
   if (lower.endsWith(".png")) return IMAGE_MIME_PNG;
   if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return IMAGE_MIME_JPEG;
+  if (lower.endsWith(".pdf")) return PDF_CONTENT_TYPE;
   return normalizedContentType;
 }
 
@@ -119,6 +129,7 @@ export async function runInboxWithMcp({
   recordUsage,
   now = new Date(),
   maxImageBytes = MAX_IMAGE_BYTES,
+  maxPdfBytes = MAX_PDF_UPLOAD_BYTES,
 }: {
   event?: unknown;
   context: LambdaContextLike;
@@ -131,6 +142,7 @@ export async function runInboxWithMcp({
   recordUsage?: Parameters<typeof callClaudeMessages>[0]["recordUsage"];
   now?: Date;
   maxImageBytes?: number;
+  maxPdfBytes?: number;
 }): Promise<ProcessInboxSummary> {
   const summary: ProcessInboxSummary = { processed: 0, failed: 0, skipped: 0, deferred: 0 };
   const targets = extractNotesS3Targets(event, settings.inboxFolderName);
@@ -186,37 +198,51 @@ export async function runInboxWithMcp({
       const bytes = getOutput?.Body ? await getOutput.Body.transformToByteArray() : new Uint8Array(0);
       if (bytes.byteLength === 0) {
         summary.skipped += 1;
-        console.error(`Skipped ${target.filename}: image is empty`);
-        continue;
-      }
-      if (bytes.byteLength > maxImageBytes) {
-        summary.skipped += 1;
-        console.error(`Skipped ${target.filename}: image exceeds the size limit`);
+        console.error(`Skipped ${target.filename}: file is empty`);
         continue;
       }
 
-      const mediaType = imageMediaType(inferImageMimeType(target.filename, getOutput?.ContentType));
+      const mimeType = inferNoteMimeType(target.filename, getOutput?.ContentType);
+      const isPdf = mimeType === PDF_CONTENT_TYPE;
+      const maxBytes = isPdf ? maxPdfBytes : maxImageBytes;
+      if (bytes.byteLength > maxBytes) {
+        summary.skipped += 1;
+        console.error(`Skipped ${target.filename}: file exceeds the size limit`);
+        continue;
+      }
+
+      const base64Data = Buffer.from(bytes).toString("base64");
+      const mediaBlock = isPdf
+        ? {
+            type: "document" as const,
+            source: {
+              type: "base64" as const,
+              media_type: PDF_CONTENT_TYPE,
+              data: base64Data,
+            },
+          }
+        : {
+            type: "image" as const,
+            source: {
+              type: "base64" as const,
+              media_type: imageMediaType(mimeType),
+              data: base64Data,
+            },
+          };
+      const userPrompt = isPdf ? TRANSCRIBE_PDF_USER_PROMPT : TRANSCRIBE_USER_PROMPT;
+
       const transcribedText = await callClaudeMessages({
         auth,
         modelId: settings.claudeModelId,
-        maxTokens: MAX_TRANSCRIPTION_TOKENS,
+        maxTokens: isPdf ? MAX_PDF_TRANSCRIPTION_TOKENS : MAX_TRANSCRIPTION_TOKENS,
         system: SYSTEM_PROMPT,
         messages: [
           {
             role: "user",
-            content: [
-              {
-                type: "image",
-                source: {
-                  type: "base64",
-                  media_type: mediaType,
-                  data: Buffer.from(bytes).toString("base64"),
-                },
-              },
-              { type: "text", text: `${TRANSCRIBE_USER_PROMPT}\n対象ファイル: "${target.filename}"` },
-            ],
+            content: [mediaBlock, { type: "text", text: `${userPrompt}\n対象ファイル: "${target.filename}"` }],
           },
         ],
+        ...(isPdf ? { timeoutMs: CLAUDE_PDF_FETCH_TIMEOUT_MS } : {}),
         functionName: "index",
         errorPrefix: "Claude inbox transcription failed",
         fetchImpl,

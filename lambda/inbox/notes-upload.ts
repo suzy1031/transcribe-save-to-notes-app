@@ -7,17 +7,20 @@ import {
   IMAGE_MIME_JPEG,
   IMAGE_MIME_PNG,
   MAX_IMAGE_BYTES,
+  MAX_PDF_UPLOAD_BYTES,
+  PDF_CONTENT_TYPE,
   TOKYO_TIME_ZONE,
 } from "../../shared/const.ts";
 import { sanitizeErrorMessage } from "../../shared/sanitize-error.ts";
 import { settingsFromEnv } from "../../shared/settings.ts";
 
-const SUPPORTED_IMAGE_MIME_TYPES = new Map<string, string>([
+const SUPPORTED_MEDIA_MIME_TYPES = new Map<string, string>([
   ["image/jpeg", ".jpg"],
   ["image/jpg", ".jpg"],
   ["image/png", ".png"],
   ["image/gif", ".gif"],
   ["image/webp", ".webp"],
+  [PDF_CONTENT_TYPE, ".pdf"],
 ]);
 
 const EXTENSION_TO_MIME = new Map<string, string>([
@@ -26,6 +29,7 @@ const EXTENSION_TO_MIME = new Map<string, string>([
   [".png", IMAGE_MIME_PNG],
   [".gif", "image/gif"],
   [".webp", "image/webp"],
+  [".pdf", PDF_CONTENT_TYPE],
 ]);
 
 /**
@@ -81,7 +85,7 @@ function extractExtension(filename: string): string {
 }
 
 /**
- * `Content-Type` とファイル名拡張子から、Claude Vision API 対応の画像 MIME タイプと正規化済み拡張子を解決する。
+ * `Content-Type` とファイル名拡張子から、Claude API 対応の画像または PDF の MIME タイプと正規化済み拡張子を解決する。
  * @param contentType リクエストの `Content-Type` ヘッダ値
  * @param rawFilename `x-file-name` 等のファイル名
  * @returns `{ mediaType, defaultExt }`、非対応形式の場合は `null`
@@ -94,7 +98,7 @@ export function resolveImageMediaType(
   if (baseType === "image/jpg") {
     return { mediaType: IMAGE_MIME_JPEG, defaultExt: ".jpg" };
   }
-  const extFromType = SUPPORTED_IMAGE_MIME_TYPES.get(baseType);
+  const extFromType = SUPPORTED_MEDIA_MIME_TYPES.get(baseType);
   if (extFromType) {
     return { mediaType: baseType, defaultExt: extFromType };
   }
@@ -271,20 +275,21 @@ export function createNotesUploadFetchHandler({
       }
 
       if (normalized.bodyBuffer.byteLength === 0) {
-        return Response.json({ error: "Image body is empty" }, { status: 400 });
-      }
-
-      if (normalized.bodyBuffer.byteLength > MAX_IMAGE_BYTES) {
-        return Response.json({ error: "Image payload exceeds maximum allowed size" }, { status: 413 });
+        return Response.json({ error: "Payload body is empty" }, { status: 400 });
       }
 
       const rawFilename = normalized.headers["x-file-name"];
       const resolved = resolveImageMediaType(normalized.headers["content-type"], rawFilename);
       if (!resolved) {
         return Response.json(
-          { error: "Unsupported Media Type: expected JPEG, PNG, GIF, or WebP image" },
+          { error: "Unsupported Media Type: expected JPEG, PNG, GIF, WebP image, or PDF" },
           { status: 415 },
         );
+      }
+
+      const maxBytes = resolved.mediaType === PDF_CONTENT_TYPE ? MAX_PDF_UPLOAD_BYTES : MAX_IMAGE_BYTES;
+      if (normalized.bodyBuffer.byteLength > maxBytes) {
+        return Response.json({ error: "Payload exceeds maximum allowed size" }, { status: 413 });
       }
 
       const settings = notesUploadSettingsFromEnv(env);
