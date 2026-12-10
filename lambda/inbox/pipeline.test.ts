@@ -512,3 +512,103 @@ test("runInboxWithMcp はサイズ上限超過の PDF をスキップする", as
   expect(summary).toEqual({ processed: 0, failed: 0, skipped: 1, deferred: 0 });
   expect(called).toBe(0);
 });
+
+test("runInboxWithMcp は PDF 内の埋め込み画像を抽出し Claude が本文に埋め込んだ画像だけを assets/ へ保存する", async () => {
+  const jpeg1 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x01, 0xff, 0xd9]);
+  const jpeg2 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x02, 0xff, 0xd9]);
+  const pdfBytes = Buffer.concat([
+    Buffer.from("%PDF-1.4\n", "latin1"),
+    Buffer.from(
+      `5 0 obj\n<< /Type /XObject /Subtype /Image /Width 200 /Height 150 /Filter /DCTDecode /Length ${jpeg1.byteLength} >>\nstream\n`,
+      "latin1",
+    ),
+    jpeg1,
+    Buffer.from("\nendstream\nendobj\n", "latin1"),
+    Buffer.from(
+      `6 0 obj\n<< /Type /XObject /Subtype /Image /Width 200 /Height 150 /Filter /DCTDecode /Length ${jpeg2.byteLength} >>\nstream\n`,
+      "latin1",
+    ),
+    jpeg2,
+    Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+  ]);
+
+  const s3 = makeFakeS3({
+    bytesByKey: {
+      "notes_inbox/rex-memo.pdf": {
+        bytes: pdfBytes,
+        contentType: PDF_CONTENT_TYPE,
+      },
+    },
+  });
+  let claudeRequestBody: Record<string, unknown> | undefined;
+
+  const summary = await runInboxWithMcp({
+    event: {
+      Records: [{ s3: { bucket: { name: "notes-inbox-bucket" }, object: { key: "notes_inbox/rex-memo.pdf" } } }],
+    },
+    context: { getRemainingTimeInMillis: () => 300_000 },
+    settings: baseSettings,
+    credentials: baseCredentials,
+    s3Client: s3.client,
+    lineClient: { push: async () => {} },
+    now: new Date("2026-12-10T00:00:00Z"),
+    fetchImpl: async (url, init) => {
+      if (String(url) === CLAUDE_API_URL) {
+        claudeRequestBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            model: "claude-sonnet-5-5",
+            usage: { input_tokens: 400, output_tokens: 180 },
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  date: "2026-12-10",
+                  topicTitle: "開発環境Rex",
+                  markdown: "# 開発環境\n\n![[assets/rex-memo_1.jpg]]\n\nメチャクチャ良いので全員使ってください。",
+                }),
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (String(url) === TYPESAFE_SYSTEM_ONE_URL) {
+        return new Response(
+          JSON.stringify({
+            model: "jev-latest",
+            answers: {
+              is_categorizable: { type: "noul", noul: 0.96 },
+              target_folder: { type: "choice", choice: "study", probabilities: { study: 0.95 } },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unexpected URL: ${String(url)}`);
+    },
+    recordUsage: async () => {},
+  });
+
+  expect(summary).toEqual({ processed: 1, failed: 0, skipped: 0, deferred: 0 });
+  const messages = claudeRequestBody?.messages as Array<{ content: Array<Record<string, unknown>> }>;
+  // document(1) + [text, image] * 2 + final text(1) = 6 ブロック
+  expect(messages[0].content).toHaveLength(6);
+  expect(messages[0].content[0].type).toBe("document");
+  expect(messages[0].content[2].type).toBe("image");
+  expect(messages[0].content[4].type).toBe("image");
+
+  const putCommands = s3.commands.filter((cmd) => cmd instanceof PutObjectCommand) as PutObjectCommand[];
+  const assetPuts = putCommands.filter((cmd) => String(cmd.input.Key).startsWith("assets/"));
+  expect(assetPuts).toHaveLength(1);
+  expect(assetPuts[0].input).toEqual({
+    Bucket: "notes-vault-bucket",
+    Key: "assets/rex-memo_1.jpg",
+    Body: jpeg1,
+    ContentType: IMAGE_MIME_JPEG,
+  });
+
+  const notePut = putCommands.find((cmd) => cmd.input.Key === "02_study/開発環境Rex.md");
+  expect(notePut).toBeDefined();
+  expect(String(notePut?.input.Body)).toContain("![[assets/rex-memo_1.jpg]]");
+});
