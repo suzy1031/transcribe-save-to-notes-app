@@ -5,6 +5,7 @@ export const DEFAULT_NOTES_INBOX_FOLDER = "notes_inbox";
 export const DEFAULT_NOTES_PROCESSED_FOLDER = "notes_processed";
 
 export const DEFAULT_OBSIDIAN_VAULT_NAME = "ks-vault";
+export const DEFAULT_OBSIDIAN_ASSETS_FOLDER = "assets";
 export const DEFAULT_OBSIDIAN_DAILY_FOLDER = "00_daily_notes";
 export const DEFAULT_OBSIDIAN_INBOX_FOLDER = "01_inbox";
 export const DEFAULT_OBSIDIAN_SUMMARY_FOLDER = "daily_note_summaries";

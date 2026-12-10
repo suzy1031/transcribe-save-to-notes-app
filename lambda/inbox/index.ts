@@ -1,4 +1,10 @@
-import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  CopyObjectCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import type { NotesInboxSettings, ProcessInboxSummary } from "../../interfaces/inbox.ts";
 import type { LineClient } from "../../interfaces/line.ts";
@@ -10,6 +16,7 @@ import {
   CLAUDE_PDF_FETCH_TIMEOUT_MS,
   DEFAULT_NOTES_INBOX_FOLDER,
   DEFAULT_NOTES_PROCESSED_FOLDER,
+  DEFAULT_OBSIDIAN_ASSETS_FOLDER,
   IMAGE_MIME_JPEG,
   IMAGE_MIME_PNG,
   MAX_IMAGE_BYTES,
@@ -30,6 +37,7 @@ import { encodeS3CopySource, extractS3EventTargets, type S3EventTarget } from ".
 import { sanitizeErrorMessage } from "../../shared/sanitize-error.ts";
 import { loadCredentials, settingsFromEnv } from "../../shared/settings.ts";
 import { tokyoDate } from "../../shared/tokyo-date.ts";
+import { type ExtractedPdfImage, extractImagesFromPdf } from "../../shared/transcribe/pdf-images.ts";
 import { parseTranscriptionOutput, SYSTEM_PROMPT } from "../../shared/transcribe/prompt.ts";
 import { classifyHandwrittenNoteWithJev, decideHandwrittenNoteRoute } from "../../shared/transcribe/routing.ts";
 
@@ -99,6 +107,22 @@ async function resolveUniqueNoteTitle(
     suffix += 1;
   }
   return `${datedTitle}_${suffix}`;
+}
+
+function buildExtractedAssetFilename(pdfFilename: string, index: number, ext: ".jpg" | ".png"): string {
+  const withoutExt = pdfFilename.replace(/\.pdf$/i, "");
+  const safeStem = withoutExt
+    .replace(/[\r\n]+/g, " ")
+    .replace(/[\\/:*?"<>|[\]#^]/g, "_")
+    .replace(/\s+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return `${safeStem || "pdf_note"}_${index}${ext}`;
+}
+
+interface CandidatePdfAsset extends ExtractedPdfImage {
+  filename: string;
+  embedPath: string;
 }
 
 function buildLineNotification({
@@ -212,24 +236,68 @@ export async function runInboxWithMcp({
       }
 
       const base64Data = Buffer.from(bytes).toString("base64");
-      const mediaBlock = isPdf
-        ? {
-            type: "document" as const,
-            source: {
-              type: "base64" as const,
-              media_type: PDF_CONTENT_TYPE,
-              data: base64Data,
-            },
+      const candidateAssets: CandidatePdfAsset[] = [];
+      if (isPdf) {
+        try {
+          const extracted = extractImagesFromPdf(bytes);
+          for (const img of extracted) {
+            const filename = buildExtractedAssetFilename(target.filename, img.index, img.ext);
+            candidateAssets.push({
+              ...img,
+              filename,
+              embedPath: `${DEFAULT_OBSIDIAN_ASSETS_FOLDER}/${filename}`,
+            });
           }
-        : {
-            type: "image" as const,
-            source: {
-              type: "base64" as const,
-              media_type: imageMediaType(mimeType),
-              data: base64Data,
+        } catch (extractError) {
+          console.warn(
+            `PDF 埋め込み画像の抽出に失敗したためテキスト文字起こしのみ継続します (${target.filename}): ${sanitizeErrorMessage((extractError as Error).message)}`,
+          );
+        }
+      }
+
+      const contentBlocks: Array<Record<string, unknown>> = [
+        isPdf
+          ? {
+              type: "document",
+              source: {
+                type: "base64",
+                media_type: PDF_CONTENT_TYPE,
+                data: base64Data,
+              },
+            }
+          : {
+              type: "image",
+              source: {
+                type: "base64",
+                media_type: imageMediaType(mimeType),
+                data: base64Data,
+              },
             },
-          };
+      ];
+
+      for (const asset of candidateAssets) {
+        contentBlocks.push(
+          { type: "text", text: `抽出画像 ${asset.index}: 埋め込み記法 \`![[${asset.embedPath}]]\`` },
+          {
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: asset.mediaType,
+              data: Buffer.from(asset.bytes).toString("base64"),
+            },
+          },
+        );
+      }
+
       const userPrompt = isPdf ? TRANSCRIBE_PDF_USER_PROMPT : TRANSCRIBE_USER_PROMPT;
+      const assetInstruction =
+        candidateAssets.length > 0
+          ? "\n上記の抽出画像のうち、スクリーンショット・写真・複雑な図解など元画像として残す価値があるものだけを、指定された `![[assets/...]]` 記法で本文の適切な位置に埋め込んでください。"
+          : "";
+      contentBlocks.push({
+        type: "text",
+        text: `${userPrompt}\n対象ファイル: "${target.filename}"${assetInstruction}`,
+      });
 
       const transcribedText = await callClaudeMessages({
         auth,
@@ -239,7 +307,7 @@ export async function runInboxWithMcp({
         messages: [
           {
             role: "user",
-            content: [mediaBlock, { type: "text", text: `${userPrompt}\n対象ファイル: "${target.filename}"` }],
+            content: contentBlocks,
           },
         ],
         ...(isPdf ? { timeoutMs: CLAUDE_PDF_FETCH_TIMEOUT_MS } : {}),
@@ -250,6 +318,26 @@ export async function runInboxWithMcp({
       });
 
       const transcribed = parseTranscriptionOutput(transcribedText, today);
+
+      const referencedAssets = candidateAssets.filter(
+        (asset) =>
+          transcribed.markdown.includes(asset.embedPath) || transcribed.markdown.includes(`![[${asset.filename}]]`),
+      );
+      for (const asset of referencedAssets) {
+        await client.send(
+          new PutObjectCommand({
+            Bucket: settings.notesBucketName,
+            Key: asset.embedPath,
+            Body: asset.bytes,
+            ContentType: asset.mediaType,
+          }),
+        );
+      }
+      if (referencedAssets.length > 0) {
+        console.info(
+          `PDF 埋め込み画像を Vault へ保存しました (${target.filename}): ${referencedAssets.map((a) => a.embedPath).join(", ")}`,
+        );
+      }
       const jevResult = await classifyHandwrittenNoteWithJev({
         apiKey: typesafeApiKey,
         title: transcribed.topicTitle,
